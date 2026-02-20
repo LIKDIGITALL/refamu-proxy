@@ -1,0 +1,32 @@
+version: "3.8"
+
+services:
+  prestaplus-proxy:
+    build: .
+    container_name: prestaplus-proxy
+    restart: unless-stopped
+    ports:
+      - "5000:5000"
+    environment:
+      # PrestaPlus target
+      - PRESTAPLUS_BASE_URL=https://prestaplus.inam.tg
+      # Cache: 5 minutes TTL
+      - CACHE_ENABLED=true
+      - CACHE_TTL_SECONDS=300
+      # Rate limiting: 60 requests per minute per IP
+      - RATE_LIMIT_MAX_REQUESTS=60
+      - RATE_LIMIT_WINDOW_SECONDS=60
+      # Optional API key (uncomment and set for production)
+      # - API_KEY=your-secret-api-key-here
+      # Timeout for requests to PrestaPlus
+      - REQUEST_TIMEOUT=15
+      # CORS: restrict to SIAMU domain in production
+      # - CORS_ORIGINS=https://siamu.cnss.tg,https://admin.siamu.cnss.tg
+      - CORS_ORIGINS=*
+      # Logging
+      - LOG_LEVEL=INFO
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:5000/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
