@@ -1,0 +1,239 @@
+import axios from 'axios';
+
+const api = axios.create({
+  baseURL: '',
+  headers: { 'Content-Type': 'application/json' },
+});
+
+let accessToken: string | null = null;
+let refreshToken: string | null = null;
+let loginPromise: Promise<void> | null = null;
+
+const API_USER = process.env.NEXT_PUBLIC_API_USER || 'admin';
+const API_PASS = process.env.NEXT_PUBLIC_API_PASSWORD || 'password123';
+
+async function login() {
+  const res = await axios.post('/api/v1/auth/login', {
+    username: API_USER,
+    password: API_PASS,
+  });
+  accessToken = res.data.data.access_token;
+  refreshToken = res.data.data.refresh_token;
+}
+
+async function ensureAuth() {
+  if (accessToken) return;
+  if (!loginPromise) {
+    loginPromise = login().finally(() => { loginPromise = null; });
+  }
+  await loginPromise;
+}
+
+async function refresh() {
+  try {
+    const res = await axios.post('/api/v1/auth/refresh', {}, {
+      headers: { Authorization: `Bearer ${refreshToken}` },
+    });
+    accessToken = res.data.data.access_token;
+  } catch {
+    accessToken = null;
+    refreshToken = null;
+    await login();
+  }
+}
+
+api.interceptors.request.use(async (config) => {
+  await ensureAuth();
+  if (accessToken) {
+    config.headers.Authorization = `Bearer ${accessToken}`;
+  }
+  return config;
+});
+
+api.interceptors.response.use(
+  (res) => res,
+  async (error) => {
+    if (error.response?.status === 401 && !error.config._retry) {
+      error.config._retry = true;
+      await refresh();
+      error.config.headers.Authorization = `Bearer ${accessToken}`;
+      return api(error.config);
+    }
+    return Promise.reject(error);
+  }
+);
+
+// ---------------------------------------------------------------------------
+// Typed API helpers
+// ---------------------------------------------------------------------------
+
+export interface PaginatedResponse<T> {
+  items: T[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}
+
+export interface ApiResponse<T> {
+  success: boolean;
+  message: string;
+  code: number;
+  data: T;
+}
+
+export async function getStats() {
+  const res = await api.get<ApiResponse<Record<string, unknown>>>('/api/v2/db/stats');
+  return res.data.data;
+}
+
+export async function getActes(params: Record<string, string | number> = {}) {
+  const res = await api.get<ApiResponse<PaginatedResponse<Record<string, unknown>>>>('/api/v2/db/actes', { params });
+  return res.data.data;
+}
+
+export async function getActe(code: string) {
+  const res = await api.get<ApiResponse<Record<string, unknown>>>(`/api/v2/db/actes/${code}`);
+  return res.data.data;
+}
+
+export async function getActesChapitres() {
+  const res = await api.get<ApiResponse<string[]>>('/api/v2/db/actes/chapitres');
+  return res.data.data;
+}
+
+export async function getActesStatuts() {
+  const res = await api.get<ApiResponse<string[]>>('/api/v2/db/actes/statuts');
+  return res.data.data;
+}
+
+export async function getProduits(params: Record<string, string | number> = {}) {
+  const res = await api.get<ApiResponse<PaginatedResponse<Record<string, unknown>>>>('/api/v2/db/produits', { params });
+  return res.data.data;
+}
+
+export async function getProduit(code: string) {
+  const res = await api.get<ApiResponse<Record<string, unknown>>>(`/api/v2/db/produits/${code}`);
+  return res.data.data;
+}
+
+export async function getProduitsTypes() {
+  const res = await api.get<ApiResponse<string[]>>('/api/v2/db/produits/types');
+  return res.data.data;
+}
+
+export async function getProduitsFormes() {
+  const res = await api.get<ApiResponse<string[]>>('/api/v2/db/produits/formes');
+  return res.data.data;
+}
+
+export async function getProduitsStatuts() {
+  const res = await api.get<ApiResponse<string[]>>('/api/v2/db/produits/statuts');
+  return res.data.data;
+}
+
+export async function getProduitsGroupesTherapeutiques() {
+  const res = await api.get<ApiResponse<string[]>>('/api/v2/db/produits/groupes-therapeutiques');
+  return res.data.data;
+}
+
+export interface TypePrestataireInfo {
+  nom: string;
+  level: number;
+}
+
+export async function getGlobalTypesPrestataire(): Promise<string[]> {
+  const res = await api.get<ApiResponse<TypePrestataireInfo[]>>('/api/v2/db/types-prestataire');
+  return res.data.data.map((t) => t.nom);
+}
+
+export async function getGlobalTypesPrestataireWithLevel(): Promise<TypePrestataireInfo[]> {
+  const res = await api.get<ApiResponse<TypePrestataireInfo[]>>('/api/v2/db/types-prestataire');
+  return res.data.data;
+}
+
+export async function getSejours(params: Record<string, string | number> = {}) {
+  const res = await api.get<ApiResponse<PaginatedResponse<Record<string, unknown>>>>('/api/v2/db/sejours', { params });
+  return res.data.data;
+}
+
+export async function getSejoursTypesPrestataire() {
+  const res = await api.get<ApiResponse<string[]>>('/api/v2/db/sejours/types-prestataire');
+  return res.data.data;
+}
+
+export async function getSejoursSalles() {
+  const res = await api.get<ApiResponse<string[]>>('/api/v2/db/sejours/salles');
+  return res.data.data;
+}
+
+export async function getSejoursDurees() {
+  const res = await api.get<ApiResponse<string[]>>('/api/v2/db/sejours/durees');
+  return res.data.data;
+}
+
+export async function getTarifsHistory(entityType: string, entityCode: string) {
+  const res = await api.get<ApiResponse<Record<string, unknown>>>(`/api/v2/db/tarifs/history/${entityType}/${entityCode}`);
+  return res.data.data;
+}
+
+export async function getPrestataires(params: Record<string, string | number> = {}) {
+  const res = await api.get<ApiResponse<PaginatedResponse<Record<string, unknown>>>>('/api/v2/db/prestataires', { params });
+  return res.data.data;
+}
+
+export async function getPrestataire(code: string) {
+  const res = await api.get<ApiResponse<Record<string, unknown>>>(`/api/v2/db/prestataires/${code}`);
+  return res.data.data;
+}
+
+export async function getPrestatairesRegions() {
+  const res = await api.get<ApiResponse<string[]>>('/api/v2/db/prestataires/regions');
+  return res.data.data;
+}
+
+export async function getPrestatairesTypes() {
+  const res = await api.get<ApiResponse<string[]>>('/api/v2/db/prestataires/types');
+  return res.data.data;
+}
+
+export async function getPrestatairesStatuts() {
+  const res = await api.get<ApiResponse<string[]>>('/api/v2/db/prestataires/statuts');
+  return res.data.data;
+}
+
+export async function dbSearch(q: string, limit = 10) {
+  const res = await api.get<ApiResponse<Record<string, unknown>>>('/api/v2/db/search', { params: { q, limit } });
+  return res.data.data;
+}
+
+export async function simulateSejour(params: Record<string, string | number>) {
+  const res = await api.get<ApiResponse<Record<string, unknown>>>('/api/v2/db/simulation/sejour', { params });
+  return res.data.data;
+}
+
+// ---------------------------------------------------------------------------
+// Prescripteurs
+// ---------------------------------------------------------------------------
+
+export async function getPrescripteurs(params: Record<string, string | number> = {}) {
+  const res = await api.get<ApiResponse<PaginatedResponse<Record<string, unknown>>>>('/api/v2/db/prescripteurs', { params });
+  return res.data.data;
+}
+
+export async function getPrescripteur(code: string) {
+  const res = await api.get<ApiResponse<Record<string, unknown>>>(`/api/v2/db/prescripteurs/${code}`);
+  return res.data.data;
+}
+
+export async function getPrescripteursSpecialites() {
+  const res = await api.get<ApiResponse<string[]>>('/api/v2/db/prescripteurs/specialites');
+  return res.data.data;
+}
+
+export async function getPrescripteursCorps() {
+  const res = await api.get<ApiResponse<string[]>>('/api/v2/db/prescripteurs/corps');
+  return res.data.data;
+}
+
+export default api;

@@ -1,5 +1,5 @@
 """
-PrestaPlus INAM API Proxy v2
+PrestaPlus INAM API Proxy v3
 =============================
 Middleware that fetches data from prestaplus.inam.tg and returns clean JSON.
 Designed for integration with the SIAMU platform (CNSS Togo).
@@ -37,99 +37,27 @@ import re
 import time
 import logging
 import hashlib
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import wraps
 
 from flask import Flask, jsonify, request
 from flask_cors import CORS
+from flask_jwt_extended import jwt_required, get_jwt_identity
+from werkzeug.security import generate_password_hash
 import requests as http_requests
 from bs4 import BeautifulSoup
+import click
+
+from config import Config
+from extensions import db, migrate, jwt
+from models import User, SearchLog
 
 # ---------------------------------------------------------------------------
-# Configuration
+# Logging
 # ---------------------------------------------------------------------------
-
-BASE = os.getenv("PRESTAPLUS_BASE_URL", "https://prestaplus.inam.tg")
-
-
-class Config:
-    PRESTAPLUS_BASE_URL = BASE
-
-    MODULES = {
-        "actes": {
-            "liste": f"{BASE}/Control/acteSanteAction.php?action=liste",
-            "details": f"{BASE}/Control/acteSanteAction.php?action=details",
-            "label": "Actes de Santé",
-            "form_params": {
-                "code": "code",
-            },
-        },
-        "medicaments": {
-            "liste": f"{BASE}/Control/medicamentAction.php?action=liste",
-            "details": f"{BASE}/Control/medicamentAction.php?action=details",
-            "substitutions": f"{BASE}/Control/medicamentAction.php?action=listSubstitute",
-            "label": "Médicaments",
-            "form_params": {
-                "type_medicament": "typeMedicament",
-                "code": "code",
-                "groupe_therapeutique": "groupeTherapeutique",
-                "dci": "dci",
-                "nom_commercial": "nomCommercial",
-            },
-            "type_values": [
-                "CAMEG",
-                "DISPOSITIFS MEDICAUX",
-                "GENERIQUE",
-                "PRODUITS SANGUINS ET DERIVES",
-                "SPECIALITE",
-            ],
-        },
-        "pathologies": {
-            "liste": f"{BASE}/Control/pathologieAction.php?action=liste",
-            "details": f"{BASE}/Control/pathologieAction.php?action=details",
-            "label": "Pathologies",
-            "form_params": {
-                "code": "code",
-            },
-        },
-        "beneficiaires": {
-            "liste": f"{BASE}/Control/beneficiaireAction.php?action=liste",
-            "details": f"{BASE}/Control/beneficiaireAction.php?action=details",
-            "label": "Bénéficiaires",
-            "form_params": {
-                "code": "code",
-            },
-        },
-    }
-
-    # Confirmed column mappings (from actual HTML responses)
-    COLUMN_MAPS = {
-        "actes": ["code", "libelle", "statut", "article", "chapitre", "titre"],
-        "medicaments": ["code", "nom_commercial", "dci", "forme", "type", "dosage"],
-        "pathologies": ["code", "libelle", "chapitre", "categorie"],
-        "beneficiaires": ["code", "nom", "prenoms", "date_naissance", "sexe", "statut"],
-    }
-
-    CACHE_TTL_SECONDS = int(os.getenv("CACHE_TTL_SECONDS", 300))
-    CACHE_ENABLED = os.getenv("CACHE_ENABLED", "true").lower() == "true"
-    RATE_LIMIT_MAX_REQUESTS = int(os.getenv("RATE_LIMIT_MAX_REQUESTS", 60))
-    RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", 60))
-    API_KEY = os.getenv("API_KEY", None)
-    REQUEST_TIMEOUT = int(os.getenv("REQUEST_TIMEOUT", 15))
-    LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
-    CORS_ORIGINS = os.getenv("CORS_ORIGINS", "*").split(",")
-
-
-# ---------------------------------------------------------------------------
-# App
-# ---------------------------------------------------------------------------
-
-app = Flask(__name__)
-config = Config()
-CORS(app, origins=config.CORS_ORIGINS)
 
 logging.basicConfig(
-    level=getattr(logging, config.LOG_LEVEL),
+    level=getattr(logging, Config.LOG_LEVEL),
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger("prestaplus-proxy")
@@ -166,7 +94,7 @@ class SimpleCache:
         return len(self._store)
 
 
-cache = SimpleCache(config.CACHE_TTL_SECONDS)
+cache = SimpleCache(Config.CACHE_TTL_SECONDS)
 
 
 # ---------------------------------------------------------------------------
@@ -187,23 +115,12 @@ class RateLimiter:
         return True
 
 
-rl = RateLimiter(config.RATE_LIMIT_MAX_REQUESTS, config.RATE_LIMIT_WINDOW_SECONDS)
+rl = RateLimiter(Config.RATE_LIMIT_MAX_REQUESTS, Config.RATE_LIMIT_WINDOW_SECONDS)
 
 
 # ---------------------------------------------------------------------------
 # Decorators
 # ---------------------------------------------------------------------------
-
-def require_api_key(f):
-    @wraps(f)
-    def dec(*a, **kw):
-        if config.API_KEY:
-            k = request.headers.get("X-API-Key") or request.args.get("api_key")
-            if k != config.API_KEY:
-                return _resp(error="Unauthorized", code=401)
-        return f(*a, **kw)
-    return dec
-
 
 def rate_limit(f):
     @wraps(f)
@@ -235,7 +152,7 @@ class HTMLParser:
         results = []
 
         # Use confirmed column mapping, fallback to auto-detect
-        predefined = config.COLUMN_MAPS.get(module, [])
+        predefined = Config.COLUMN_MAPS.get(module, [])
         auto = cls._detect_columns(soup)
 
         for row in soup.select("table tr"):
@@ -390,7 +307,7 @@ class PrestaPlusFetcher:
         self.cfg = cfg
         self.session = http_requests.Session()
         self.session.headers.update({
-            "User-Agent": "SIAMU-Proxy/2.0 (CNSS Togo)",
+            "User-Agent": "SIAMU-Proxy/3.0 (CNSS Togo)",
             "Accept": "text/html,application/xhtml+xml",
             "Accept-Language": "fr-FR,fr;q=0.9",
         })
@@ -430,7 +347,95 @@ class PrestaPlusFetcher:
         return HTMLParser.parse_substitutions(html, item_id)
 
 
-fetcher = PrestaPlusFetcher(config)
+fetcher = PrestaPlusFetcher(Config)
+
+
+# ---------------------------------------------------------------------------
+# INAM Prestataires Fetcher (www.inam.tg)
+# ---------------------------------------------------------------------------
+
+class INAMPrestataireFetcher:
+    """Fetch and parse the prestataires conventionnés list from www.inam.tg."""
+
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.session = http_requests.Session()
+        self.session.headers.update({
+            "User-Agent": "SIAMU-Proxy/3.0 (CNSS Togo)",
+            "Accept": "text/html,application/xhtml+xml",
+            "Accept-Language": "fr-FR,fr;q=0.9",
+        })
+
+    def fetch_prestataires(self) -> list[dict]:
+        """Fetch and parse all prestataires from the INAM page."""
+        url = self.cfg.INAM_PRESTATAIRES_URL
+        try:
+            timeout = getattr(self.cfg, 'INAM_PRESTATAIRES_TIMEOUT', 60)
+            r = self.session.get(url, timeout=timeout, verify=True)
+            r.raise_for_status()
+        except http_requests.Timeout:
+            raise ExternalServiceError("INAM prestataires page timeout")
+        except http_requests.RequestException as e:
+            raise ExternalServiceError(f"INAM prestataires error: {e}")
+
+        return self._parse(r.text)
+
+    @staticmethod
+    def _parse(html: str) -> list[dict]:
+        """
+        Parse the prestataires page HTML.
+
+        The page renders each provider in a Bootstrap modal (div.modal.fade).
+        Structure per modal:
+          - Header: <b>Region: {region}</b>
+          - Body <p> tags:
+            - Type Prestataire: {type}
+            - Code Prestataire: <span class="badge">{code}</span>
+            - Nom Prestataire: {nom}
+            - Statut Prestataire: {statut}
+            - Téléphone: {tel}
+        """
+        soup = BeautifulSoup(html, "html.parser")
+        results = []
+
+        for modal in soup.find_all("div", class_="modal"):
+            record = {}
+
+            # Region from modal-header <b>
+            header_b = modal.select_one(".modal-header b")
+            if header_b:
+                text = header_b.get_text(strip=True)
+                if text.startswith("Region:"):
+                    record["region"] = text[len("Region:"):].strip()
+
+            # Fields from modal-body <p> tags
+            body = modal.select_one(".modal-body")
+            if not body:
+                continue
+
+            for p_tag in body.find_all("p"):
+                text = p_tag.get_text(strip=True)
+
+                if text.startswith("Type Prestataire:"):
+                    record["type_prestataire"] = text[len("Type Prestataire:"):].strip()
+                elif text.startswith("Code Prestataire:"):
+                    badge = p_tag.find("span", class_="badge")
+                    record["code"] = badge.get_text(strip=True) if badge else text[len("Code Prestataire:"):].strip()
+                elif text.startswith("Nom Prestataire:"):
+                    record["nom"] = text[len("Nom Prestataire:"):].strip()
+                elif text.startswith("Statut Prestataire:"):
+                    record["statut"] = text[len("Statut Prestataire:"):].strip()
+                elif "léphone" in text:  # Téléphone or Telephone
+                    tel_val = text.split(":", 1)[-1].strip()
+                    record["telephone"] = tel_val if "pas de" not in tel_val.lower() else None
+
+            if record.get("code") and record.get("nom"):
+                results.append(record)
+
+        return results
+
+
+prestataire_fetcher = INAMPrestataireFetcher(Config)
 
 
 # ---------------------------------------------------------------------------
@@ -463,310 +468,474 @@ def _page_meta(total, page, limit, cached, module):
 
 
 # ---------------------------------------------------------------------------
-# Route factory
+# Search logging helper
 # ---------------------------------------------------------------------------
 
-def register_module(mod_name):
-    """Register search, details, and bulk routes for a module."""
-    mcfg = config.MODULES[mod_name]
-    param_map = mcfg.get("form_params", {"code": "code"})
+def _log_search(module, search_params, result_count, cached, user_id=None):
+    """Insert a SearchLog record (best-effort, never blocks response)."""
+    try:
+        log = SearchLog(
+            user_id=user_id,
+            module=module,
+            search_params=search_params,
+            result_count=result_count,
+            cached=cached,
+            ip_address=request.remote_addr,
+        )
+        db.session.add(log)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        logger.warning("Failed to log search", exc_info=True)
 
-    # ---- SEARCH ----
-    def mk_search(mod, pmap):
-        @rate_limit
-        @require_api_key
-        def fn():
-            form = {}
-            has_param = False
-            for pk in pmap:
-                v = request.args.get(pk, "").strip()
-                form[pk] = v
-                if v:
-                    has_param = True
 
-            # Backward compat: accept generic ?q=
-            if not has_param:
-                q = request.args.get("q", "").strip()
-                if q:
-                    form[list(pmap.keys())[0]] = q
-                    has_param = True
+def _current_user_id():
+    """Get current JWT user id, or None if no auth context."""
+    try:
+        return get_jwt_identity()
+    except Exception:
+        return None
 
-            if not has_param:
-                return _resp(
-                    error=f"Au moins un paramètre requis: {', '.join(pmap.keys())}",
-                    code=400,
-                )
 
-            page = max(1, int(request.args.get("page", 1)))
-            limit = min(200, max(1, int(request.args.get("limit", 50))))
+# ---------------------------------------------------------------------------
+# App factory
+# ---------------------------------------------------------------------------
 
-            ck = "|".join(f"{k}={v}" for k, v in sorted(form.items()))
-            if config.CACHE_ENABLED:
-                c = cache.get(f"{mod}_list", ck)
-                if c is not None:
-                    t = len(c)
-                    s, e = (page - 1) * limit, page * limit
-                    return _resp(data=c[s:e], message=f"{t} résultat(s)", meta=_page_meta(t, page, limit, True, mod))
+def create_app():
+    app = Flask(__name__)
+    app.config.from_object(Config)
 
-            try:
-                results = fetcher.fetch_list(mod, form)
-            except ExternalServiceError as ex:
-                return _resp(error=str(ex), code=502)
+    # Convert int token expiry to timedelta for flask-jwt-extended
+    app.config["JWT_ACCESS_TOKEN_EXPIRES"] = timedelta(
+        seconds=Config.JWT_ACCESS_TOKEN_EXPIRES
+    )
+    app.config["JWT_REFRESH_TOKEN_EXPIRES"] = timedelta(
+        seconds=Config.JWT_REFRESH_TOKEN_EXPIRES
+    )
 
-            # Enrich each result with tarifs from details
-            for item in results:
-                did = item.get("detail_id") or item.get("code", "")
-                if not did:
-                    continue
-                try:
-                    det = fetcher.fetch_details(mod, did)
-                    if det.get("tarifs"):
-                        item["tarifs"] = det["tarifs"]
-                    if det.get("info"):
-                        # Merge extra info not already in the list record
-                        for k, v in det["info"].items():
-                            if k not in item and v:
-                                item[k] = v
-                except ExternalServiceError:
-                    pass  # skip enrichment on error, keep base data
+    CORS(app, origins=Config.CORS_ORIGINS)
 
-            if config.CACHE_ENABLED:
-                cache.set(f"{mod}_list", ck, results)
+    # Init extensions
+    db.init_app(app)
+    migrate.init_app(app, db)
+    jwt.init_app(app)
 
-            t = len(results)
-            s, e = (page - 1) * limit, page * limit
-            return _resp(data=results[s:e], message=f"{t} résultat(s)", meta=_page_meta(t, page, limit, False, mod))
+    # Register blueprints
+    from auth import auth_bp
+    from db_api import db_bp
+    from admin_api import admin_bp
+    from api_docs import docs_bp
+    app.register_blueprint(auth_bp)
+    app.register_blueprint(db_bp)
+    app.register_blueprint(admin_bp)
+    app.register_blueprint(docs_bp)
 
-        fn.__name__ = f"{mod}_search"
-        return fn
+    # TNS Référentiel
+    import tns.models  # noqa: F401 — let Alembic detect TNS tables
+    from tns.api import tns_bp
+    app.register_blueprint(tns_bp)
+    from tns.import_tns import register_cli as tns_register_cli
+    tns_register_cli(app)
 
-    app.add_url_rule(f"/api/v1/{mod_name}", endpoint=f"{mod_name}_search",
-                     view_func=mk_search(mod_name, param_map), methods=["GET"])
+    # ------------------------------------------------------------------
+    # Route factory
+    # ------------------------------------------------------------------
 
-    # ---- DETAILS ----
-    def mk_details(mod):
-        @rate_limit
-        @require_api_key
-        def fn(item_id):
-            item_id = item_id.strip()
-            if config.CACHE_ENABLED:
-                c = cache.get(f"{mod}_det", item_id)
-                if c:
-                    return _resp(data=c, message="Détails (cache)", meta={"cached": True, "module": mod})
-            try:
-                r = fetcher.fetch_details(mod, item_id)
-            except ExternalServiceError as ex:
-                return _resp(error=str(ex), code=502)
-            if config.CACHE_ENABLED:
-                cache.set(f"{mod}_det", item_id, r)
-            return _resp(data=r, message="Détails récupérés", meta={"cached": False, "module": mod})
+    def register_module(mod_name):
+        """Register search, details, and bulk routes for a module."""
+        mcfg = Config.MODULES[mod_name]
+        param_map = mcfg.get("form_params", {"code": "code"})
 
-        fn.__name__ = f"{mod}_details"
-        return fn
-
-    app.add_url_rule(f"/api/v1/{mod_name}/<string:item_id>/details",
-                     endpoint=f"{mod_name}_details",
-                     view_func=mk_details(mod_name), methods=["GET"])
-
-    # ---- BULK /all (skip beneficiaires) ----
-    if mod_name != "beneficiaires":
-        def mk_all(mod, pmap):
+        # ---- SEARCH ----
+        def mk_search(mod, pmap):
             @rate_limit
-            @require_api_key
+            @jwt_required()
             def fn():
-                default_pfx = ",".join(chr(i) for i in range(65, 91))
-                pfx = [p.strip().upper() for p in request.args.get("prefixes", default_pfx).split(",") if p.strip()]
+                form = {}
+                has_param = False
+                for pk in pmap:
+                    v = request.args.get(pk, "").strip()
+                    form[pk] = v
+                    if v:
+                        has_param = True
 
-                # For medicaments, accept type_medicament filter on bulk
-                type_med = request.args.get("type_medicament", "").strip() if mod == "medicaments" else ""
-                ck = f"{mod}_all|{'|'.join(sorted(pfx))}|t={type_med}"
+                # Backward compat: accept generic ?q=
+                if not has_param:
+                    q = request.args.get("q", "").strip()
+                    if q:
+                        form[list(pmap.keys())[0]] = q
+                        has_param = True
 
-                if config.CACHE_ENABLED:
-                    c = cache.get("bulk", ck)
-                    if c:
-                        return _resp(data=c, message=f"{len(c)} résultat(s) (cache)",
-                                     meta={"total": len(c), "prefixes": pfx, "cached": True, "module": mod})
+                if not has_param:
+                    return _resp(
+                        error=f"Au moins un paramètre requis: {', '.join(pmap.keys())}",
+                        code=400,
+                    )
 
-                all_r, seen, errs = [], set(), []
-                primary = list(pmap.keys())[0]
+                page = max(1, int(request.args.get("page", 1)))
+                limit = min(200, max(1, int(request.args.get("limit", 50))))
 
-                for p in pfx:
+                ck = "|".join(f"{k}={v}" for k, v in sorted(form.items()))
+                if Config.CACHE_ENABLED:
+                    c = cache.get(f"{mod}_list", ck)
+                    if c is not None:
+                        t = len(c)
+                        s, e = (page - 1) * limit, page * limit
+                        _log_search(mod, form, t, True, _current_user_id())
+                        return _resp(data=c[s:e], message=f"{t} résultat(s)", meta=_page_meta(t, page, limit, True, mod))
+
+                try:
+                    results = fetcher.fetch_list(mod, form)
+                except ExternalServiceError as ex:
+                    return _resp(error=str(ex), code=502)
+
+                # Enrich each result with tarifs from details
+                for item in results:
+                    did = item.get("detail_id") or item.get("code", "")
+                    if not did:
+                        continue
                     try:
-                        form = {k: "" for k in pmap}
-                        form[primary] = p
-                        if mod == "medicaments" and type_med:
-                            form["type_medicament"] = type_med
-                        for item in fetcher.fetch_list(mod, form):
-                            c = item.get("code", item.get("detail_id", ""))
-                            if c not in seen:
-                                seen.add(c)
-                                all_r.append(item)
-                    except ExternalServiceError as ex:
-                        errs.append({"prefix": p, "error": str(ex)})
+                        det = fetcher.fetch_details(mod, did)
+                        if det.get("tarifs"):
+                            item["tarifs"] = det["tarifs"]
+                        if det.get("info"):
+                            # Merge extra info not already in the list record
+                            for k, v in det["info"].items():
+                                if k not in item and v:
+                                    item[k] = v
+                    except ExternalServiceError:
+                        pass  # skip enrichment on error, keep base data
 
-                if config.CACHE_ENABLED and all_r:
-                    cache.set("bulk", ck, all_r)
+                if Config.CACHE_ENABLED:
+                    cache.set(f"{mod}_list", ck, results)
 
-                return _resp(data=all_r, message=f"{len(all_r)} résultat(s)",
-                             meta={"total": len(all_r), "prefixes": pfx, "errors": errs or None, "cached": False, "module": mod})
+                t = len(results)
+                s, e = (page - 1) * limit, page * limit
+                _log_search(mod, form, t, False, _current_user_id())
+                return _resp(data=results[s:e], message=f"{t} résultat(s)", meta=_page_meta(t, page, limit, False, mod))
 
-            fn.__name__ = f"{mod}_all"
+            fn.__name__ = f"{mod}_search"
             return fn
 
-        app.add_url_rule(f"/api/v1/{mod_name}/all", endpoint=f"{mod_name}_all",
-                         view_func=mk_all(mod_name, param_map), methods=["GET"])
+        app.add_url_rule(f"/api/v1/{mod_name}", endpoint=f"{mod_name}_search",
+                         view_func=mk_search(mod_name, param_map), methods=["GET"])
 
+        # ---- DETAILS ----
+        def mk_details(mod):
+            @rate_limit
+            @jwt_required()
+            def fn(item_id):
+                item_id = item_id.strip()
+                if Config.CACHE_ENABLED:
+                    c = cache.get(f"{mod}_det", item_id)
+                    if c:
+                        return _resp(data=c, message="Détails (cache)", meta={"cached": True, "module": mod})
+                try:
+                    r = fetcher.fetch_details(mod, item_id)
+                except ExternalServiceError as ex:
+                    return _resp(error=str(ex), code=502)
+                if Config.CACHE_ENABLED:
+                    cache.set(f"{mod}_det", item_id, r)
+                return _resp(data=r, message="Détails récupérés", meta={"cached": False, "module": mod})
 
-# Register all modules
-for _m in config.MODULES:
-    register_module(_m)
+            fn.__name__ = f"{mod}_details"
+            return fn
 
+        app.add_url_rule(f"/api/v1/{mod_name}/<string:item_id>/details",
+                         endpoint=f"{mod_name}_details",
+                         view_func=mk_details(mod_name), methods=["GET"])
 
-# ---------------------------------------------------------------------------
-# Medicaments-specific: substitutions endpoint
-# ---------------------------------------------------------------------------
+        # ---- BULK /all (skip beneficiaires) ----
+        if mod_name != "beneficiaires":
+            def mk_all(mod, pmap):
+                @rate_limit
+                @jwt_required()
+                def fn():
+                    default_pfx = ",".join(chr(i) for i in range(65, 91))
+                    pfx = [p.strip().upper() for p in request.args.get("prefixes", default_pfx).split(",") if p.strip()]
 
-@app.route("/api/v1/medicaments/<string:med_id>/substitutions", methods=["GET"])
-@rate_limit
-@require_api_key
-def medicament_substitutions(med_id):
-    """
-    Get substitution medications for a given medication.
+                    # For medicaments, accept type_medicament filter on bulk
+                    type_med = request.args.get("type_medicament", "").strip() if mod == "medicaments" else ""
+                    ck = f"{mod}_all|{'|'.join(sorted(pfx))}|t={type_med}"
 
-    Path: /api/v1/medicaments/<med_id>/substitutions
-    Example: /api/v1/medicaments/0000008/substitutions
-    """
-    med_id = med_id.strip()
-    if config.CACHE_ENABLED:
-        c = cache.get("med_sub", med_id)
-        if c:
-            return _resp(data=c, message="Substitutions (cache)", meta={"cached": True})
+                    if Config.CACHE_ENABLED:
+                        c = cache.get("bulk", ck)
+                        if c:
+                            return _resp(data=c, message=f"{len(c)} résultat(s) (cache)",
+                                         meta={"total": len(c), "prefixes": pfx, "cached": True, "module": mod})
 
-    try:
-        r = fetcher.fetch_substitutions(med_id)
-    except ExternalServiceError as ex:
-        return _resp(error=str(ex), code=502)
+                    all_r, seen, errs = [], set(), []
+                    primary = list(pmap.keys())[0]
 
-    if config.CACHE_ENABLED:
-        cache.set("med_sub", med_id, r)
+                    for p in pfx:
+                        try:
+                            form = {k: "" for k in pmap}
+                            form[primary] = p
+                            if mod == "medicaments" and type_med:
+                                form["type_medicament"] = type_med
+                            for item in fetcher.fetch_list(mod, form):
+                                c = item.get("code", item.get("detail_id", ""))
+                                if c not in seen:
+                                    seen.add(c)
+                                    all_r.append(item)
+                        except ExternalServiceError as ex:
+                            errs.append({"prefix": p, "error": str(ex)})
 
-    return _resp(data=r, message=f"{r['count']} substitution(s)", meta={"cached": False})
+                    if Config.CACHE_ENABLED and all_r:
+                        cache.set("bulk", ck, all_r)
 
+                    return _resp(data=all_r, message=f"{len(all_r)} résultat(s)",
+                                 meta={"total": len(all_r), "prefixes": pfx, "errors": errs or None, "cached": False, "module": mod})
 
-# ---------------------------------------------------------------------------
-# Medicaments-specific: type values endpoint
-# ---------------------------------------------------------------------------
+                fn.__name__ = f"{mod}_all"
+                return fn
 
-@app.route("/api/v1/medicaments/types", methods=["GET"])
-def medicament_types():
-    """Return the list of known medication type values."""
-    types = config.MODULES["medicaments"].get("type_values", [])
-    return _resp(data=types, message=f"{len(types)} types disponibles")
+            app.add_url_rule(f"/api/v1/{mod_name}/all", endpoint=f"{mod_name}_all",
+                             view_func=mk_all(mod_name, param_map), methods=["GET"])
 
+    # Register all modules
+    for _m in Config.MODULES:
+        register_module(_m)
 
-# ---------------------------------------------------------------------------
-# Cross-module search
-# ---------------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # Medicaments-specific: substitutions endpoint
+    # ------------------------------------------------------------------
 
-@app.route("/api/v1/search", methods=["GET"])
-@rate_limit
-@require_api_key
-def cross_search():
-    """
-    Search across multiple modules.
-    GET /api/v1/search?q=<query>&modules=actes,medicaments,...
-    """
-    query = request.args.get("q", "").strip()
-    if not query:
-        return _resp(error="Parameter 'q' is required", code=400)
+    @app.route("/api/v1/medicaments/<string:med_id>/substitutions", methods=["GET"])
+    @rate_limit
+    @jwt_required()
+    def medicament_substitutions(med_id):
+        med_id = med_id.strip()
+        if Config.CACHE_ENABLED:
+            c = cache.get("med_sub", med_id)
+            if c:
+                return _resp(data=c, message="Substitutions (cache)", meta={"cached": True})
 
-    valid = set(config.MODULES.keys())
-    mods_str = request.args.get("modules", ",".join(valid))
-    mods = [m.strip() for m in mods_str.split(",") if m.strip() in valid]
-    if not mods:
-        return _resp(error="No valid modules specified", code=400)
-
-    results, errors = {}, {}
-    for mod in mods:
-        pmap = config.MODULES[mod].get("form_params", {"code": "code"})
-        form = {k: "" for k in pmap}
-        form[list(pmap.keys())[0]] = query
-        ck = "|".join(f"{k}={v}" for k, v in sorted(form.items()))
-
-        if config.CACHE_ENABLED:
-            c = cache.get(f"{mod}_list", ck)
-            if c is not None:
-                results[mod] = {"data": c, "count": len(c), "cached": True}
-                continue
         try:
-            data = fetcher.fetch_list(mod, form)
-            results[mod] = {"data": data, "count": len(data), "cached": False}
-            if config.CACHE_ENABLED:
-                cache.set(f"{mod}_list", ck, data)
-        except ExternalServiceError as e:
-            errors[mod] = str(e)
-            results[mod] = {"data": [], "count": 0, "error": str(e)}
+            r = fetcher.fetch_substitutions(med_id)
+        except ExternalServiceError as ex:
+            return _resp(error=str(ex), code=502)
 
-    total = sum(r["count"] for r in results.values())
-    return _resp(data=results, message=f"{total} résultat(s) dans {len(mods)} module(s)",
-                 meta={"total": total, "modules_searched": mods, "errors": errors or None})
+        if Config.CACHE_ENABLED:
+            cache.set("med_sub", med_id, r)
 
+        return _resp(data=r, message=f"{r['count']} substitution(s)", meta={"cached": False})
 
-# ---------------------------------------------------------------------------
-# Utility routes
-# ---------------------------------------------------------------------------
+    # ------------------------------------------------------------------
+    # Medicaments-specific: type values endpoint (public)
+    # ------------------------------------------------------------------
 
-@app.route("/api/v1/health", methods=["GET"])
-def health():
-    return _resp(data={
-        "status": "healthy",
-        "version": "2.0",
-        "cache_size": cache.size,
-        "target": config.PRESTAPLUS_BASE_URL,
-        "modules": {k: v["label"] for k, v in config.MODULES.items()},
-    }, message="PrestaPlus INAM Proxy v2 running")
+    @app.route("/api/v1/medicaments/types", methods=["GET"])
+    def medicament_types():
+        types = Config.MODULES["medicaments"].get("type_values", [])
+        return _resp(data=types, message=f"{len(types)} types disponibles")
 
+    # ------------------------------------------------------------------
+    # Cross-module search
+    # ------------------------------------------------------------------
 
-@app.route("/api/v1/modules", methods=["GET"])
-def list_modules():
-    info = {}
-    for name, cfg in config.MODULES.items():
-        pmap = cfg.get("form_params", {"code": "code"})
-        info[name] = {
-            "label": cfg["label"],
-            "search_params": list(pmap.keys()),
-            "endpoints": {
-                "search": f"/api/v1/{name}?" + "&".join(f"{k}=<{k}>" for k in pmap),
-                "details": f"/api/v1/{name}/<id>/details",
-                "all": f"/api/v1/{name}/all" if name != "beneficiaires" else None,
-            },
-        }
-    # Add medicament-specific endpoints
-    info["medicaments"]["endpoints"]["substitutions"] = "/api/v1/medicaments/<id>/substitutions"
-    info["medicaments"]["endpoints"]["types"] = "/api/v1/medicaments/types"
-    return _resp(data=info, message=f"{len(info)} modules disponibles")
+    @app.route("/api/v1/search", methods=["GET"])
+    @rate_limit
+    @jwt_required()
+    def cross_search():
+        query = request.args.get("q", "").strip()
+        if not query:
+            return _resp(error="Parameter 'q' is required", code=400)
 
+        valid = set(Config.MODULES.keys())
+        mods_str = request.args.get("modules", ",".join(valid))
+        mods = [m.strip() for m in mods_str.split(",") if m.strip() in valid]
+        if not mods:
+            return _resp(error="No valid modules specified", code=400)
 
-@app.route("/api/v1/cache/clear", methods=["POST"])
-@require_api_key
-def clear_cache():
-    cache.clear()
-    return _resp(message="Cache vidé")
+        results, errors = {}, {}
+        for mod in mods:
+            pmap = Config.MODULES[mod].get("form_params", {"code": "code"})
+            form = {k: "" for k in pmap}
+            form[list(pmap.keys())[0]] = query
+            ck = "|".join(f"{k}={v}" for k, v in sorted(form.items()))
 
+            if Config.CACHE_ENABLED:
+                c = cache.get(f"{mod}_list", ck)
+                if c is not None:
+                    results[mod] = {"data": c, "count": len(c), "cached": True}
+                    continue
+            try:
+                data = fetcher.fetch_list(mod, form)
+                results[mod] = {"data": data, "count": len(data), "cached": False}
+                if Config.CACHE_ENABLED:
+                    cache.set(f"{mod}_list", ck, data)
+            except ExternalServiceError as e:
+                errors[mod] = str(e)
+                results[mod] = {"data": [], "count": 0, "error": str(e)}
 
-# Error handlers
-@app.errorhandler(404)
-def e404(e):
-    return _resp(error="Endpoint not found", code=404)
+        total = sum(r["count"] for r in results.values())
+        _log_search("cross", {"q": query, "modules": mods}, total, False, _current_user_id())
+        return _resp(data=results, message=f"{total} résultat(s) dans {len(mods)} module(s)",
+                     meta={"total": total, "modules_searched": mods, "errors": errors or None})
 
-@app.errorhandler(405)
-def e405(e):
-    return _resp(error="Method not allowed", code=405)
+    # ------------------------------------------------------------------
+    # Prestataires conventionnés (from www.inam.tg)
+    # ------------------------------------------------------------------
 
-@app.errorhandler(500)
-def e500(e):
-    logger.exception("Internal error")
-    return _resp(error="Internal server error", code=500)
+    @app.route("/api/v1/prestataires", methods=["GET"])
+    @rate_limit
+    @jwt_required()
+    def prestataires_list():
+        """Fetch prestataires conventionnés from www.inam.tg."""
+        region = request.args.get("region", "").strip()
+        type_prest = request.args.get("type_prestataire", "").strip()
+        search = request.args.get("q", "").strip()
+        page = max(1, int(request.args.get("page", 1)))
+        limit = min(200, max(1, int(request.args.get("limit", 50))))
+
+        ck = f"region={region}|type={type_prest}|q={search}"
+        if Config.CACHE_ENABLED:
+            c = cache.get("prestataires", ck)
+            if c is not None:
+                filtered = c
+                t = len(filtered)
+                s, e = (page - 1) * limit, page * limit
+                _log_search("prestataires", {"region": region, "type_prestataire": type_prest, "q": search}, t, True, _current_user_id())
+                return _resp(data=filtered[s:e], message=f"{t} prestataire(s)",
+                             meta=_page_meta(t, page, limit, True, "prestataires"))
+
+        try:
+            all_data = prestataire_fetcher.fetch_prestataires()
+        except ExternalServiceError as ex:
+            return _resp(error=str(ex), code=502)
+
+        # Filter
+        filtered = all_data
+        if region:
+            filtered = [p for p in filtered if region.lower() in (p.get("region", "") or "").lower()]
+        if type_prest:
+            filtered = [p for p in filtered if type_prest.lower() in (p.get("type_prestataire", "") or "").lower()]
+        if search:
+            q_lower = search.lower()
+            filtered = [p for p in filtered if (
+                q_lower in (p.get("nom", "") or "").lower()
+                or q_lower in (p.get("code", "") or "").lower()
+                or q_lower in (p.get("region", "") or "").lower()
+                or q_lower in (p.get("type_prestataire", "") or "").lower()
+            )]
+
+        if Config.CACHE_ENABLED:
+            cache.set("prestataires", ck, filtered)
+
+        t = len(filtered)
+        s, e = (page - 1) * limit, page * limit
+        _log_search("prestataires", {"region": region, "type_prestataire": type_prest, "q": search}, t, False, _current_user_id())
+        return _resp(data=filtered[s:e], message=f"{t} prestataire(s)",
+                     meta=_page_meta(t, page, limit, False, "prestataires"))
+
+    # ------------------------------------------------------------------
+    # Utility routes (public)
+    # ------------------------------------------------------------------
+
+    @app.route("/api/v1/health", methods=["GET"])
+    def health():
+        return _resp(data={
+            "status": "healthy",
+            "version": "3.0",
+            "cache_size": cache.size,
+            "target": Config.PRESTAPLUS_BASE_URL,
+            "modules": {k: v["label"] for k, v in Config.MODULES.items()},
+        }, message="PrestaPlus INAM Proxy v3 running")
+
+    @app.route("/api/v1/modules", methods=["GET"])
+    def list_modules():
+        info = {}
+        for name, cfg in Config.MODULES.items():
+            pmap = cfg.get("form_params", {"code": "code"})
+            info[name] = {
+                "label": cfg["label"],
+                "search_params": list(pmap.keys()),
+                "endpoints": {
+                    "search": f"/api/v1/{name}?" + "&".join(f"{k}=<{k}>" for k in pmap),
+                    "details": f"/api/v1/{name}/<id>/details",
+                    "all": f"/api/v1/{name}/all" if name != "beneficiaires" else None,
+                },
+            }
+        info["medicaments"]["endpoints"]["substitutions"] = "/api/v1/medicaments/<id>/substitutions"
+        info["medicaments"]["endpoints"]["types"] = "/api/v1/medicaments/types"
+        return _resp(data=info, message=f"{len(info)} modules disponibles")
+
+    @app.route("/api/v1/cache/clear", methods=["POST"])
+    @jwt_required()
+    def clear_cache():
+        cache.clear()
+        return _resp(message="Cache vidé")
+
+    # ------------------------------------------------------------------
+    # Error handlers
+    # ------------------------------------------------------------------
+
+    @app.errorhandler(404)
+    def e404(e):
+        return _resp(error="Endpoint not found", code=404)
+
+    @app.errorhandler(405)
+    def e405(e):
+        return _resp(error="Method not allowed", code=405)
+
+    @app.errorhandler(500)
+    def e500(e):
+        logger.exception("Internal error")
+        return _resp(error="Internal server error", code=500)
+
+    # ------------------------------------------------------------------
+    # CLI commands
+    # ------------------------------------------------------------------
+
+    @app.cli.command("create-user")
+    @click.argument("username")
+    @click.argument("password")
+    @click.option("--roles", default="user", help="Comma-separated roles (admin,manager,user,prestataire)")
+    def create_user(username, password, roles):
+        """Create a new API user.  Usage: flask create-user <username> <password> [--roles admin,manager]"""
+        if len(password) < 8:
+            click.echo("Error: password must be at least 8 characters.")
+            return
+
+        if User.query.filter_by(username=username).first():
+            click.echo(f"Error: user '{username}' already exists.")
+            return
+
+        user = User(
+            username=username,
+            password_hash=generate_password_hash(password),
+            roles=roles,
+        )
+        db.session.add(user)
+        db.session.commit()
+        click.echo(f"User '{username}' created (id={user.id}, roles={roles}).")
+
+    @app.cli.command("ensure-user")
+    @click.argument("username")
+    @click.argument("password")
+    @click.option("--roles", default="user", help="Comma-separated roles (admin,manager,user,prestataire)")
+    def ensure_user(username, password, roles):
+        """Create a user if it doesn't exist (idempotent). Usage: flask ensure-user <username> <password> [--roles admin]"""
+        if len(password) < 8:
+            click.echo("Error: password must be at least 8 characters.")
+            raise SystemExit(1)
+
+        existing = User.query.filter_by(username=username).first()
+        if existing:
+            click.echo(f"User '{username}' already exists (id={existing.id}), skipping.")
+            return
+
+        user = User(
+            username=username,
+            password_hash=generate_password_hash(password),
+            roles=roles,
+        )
+        db.session.add(user)
+        db.session.commit()
+        click.echo(f"User '{username}' created (id={user.id}, roles={roles}).")
+
+    return app
 
 
 # ---------------------------------------------------------------------------
@@ -774,9 +943,10 @@ def e500(e):
 # ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
+    app = create_app()
     port = int(os.getenv("PORT", 5001))
     debug = os.getenv("FLASK_DEBUG", "false").lower() == "true"
-    logger.info(f"PrestaPlus Proxy v2 starting on port {port}")
-    logger.info(f"Target: {config.PRESTAPLUS_BASE_URL}")
-    logger.info(f"Modules: {', '.join(config.MODULES.keys())}")
+    logger.info(f"PrestaPlus Proxy v3 starting on port {port}")
+    logger.info(f"Target: {Config.PRESTAPLUS_BASE_URL}")
+    logger.info(f"Modules: {', '.join(Config.MODULES.keys())}")
     app.run(host="0.0.0.0", port=port, debug=debug)

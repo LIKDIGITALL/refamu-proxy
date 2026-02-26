@@ -1,0 +1,43 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-background: #ffffff;
+  --color-foreground: #171717;
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+
+  /* REFERAMU CNSS brand palette — rgb(40, 80, 143) = #28508F */
+  --color-cnss-50: #eef2f9;
+  --color-cnss-100: #d4dff0;
+  --color-cnss-200: #a9bfe1;
+  --color-cnss-300: #7e9fd2;
+  --color-cnss-400: #5380c3;
+  --color-cnss-500: #28508f;
+  --color-cnss-600: #234a84;
+  --color-cnss-700: #1e3d6d;
+  --color-cnss-800: #152c50;
+  --color-cnss-900: #0c1b33;
+
+  /* REFERAMU TNS brand palette — amber/orange #D97706 */
+  --color-tns-50: #fffbeb;
+  --color-tns-100: #fef3c7;
+  --color-tns-200: #fde68a;
+  --color-tns-300: #fcd34d;
+  --color-tns-400: #fbbf24;
+  --color-tns-500: #d97706;
+  --color-tns-600: #b45309;
+  --color-tns-700: #92400e;
+  --color-tns-800: #78350f;
+  --color-tns-900: #451a03;
+}
+
+body {
+  background: #ffffff;
+  color: #171717;
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+/* Safe area padding for mobile */
+.safe-area-pb {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}

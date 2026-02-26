@@ -1,0 +1,926 @@
+"""
+DB API v2 — Query stored data from PostgreSQL
+===============================================
+These endpoints serve data stored by the consumer crawler,
+not live data from prestaplus.inam.tg.
+"""
+
+from flask import Blueprint, request, jsonify, g
+from sqlalchemy import or_, func
+from datetime import datetime
+
+from extensions import db
+from decorators import jwt_or_api_key_required, apply_publish_filter
+from models import ActeMedical, ProduitPharmaceutique, Tarif, ConsumerState, SearchLog, SejourHospitalier, Prestataire, Prescripteur, TypePrestataire
+
+db_bp = Blueprint("db_api", __name__, url_prefix="/api/v2/db")
+
+
+def _resp(data=None, message="OK", error=None, code=200, meta=None):
+    body = {
+        "success": code < 400,
+        "message": error or message,
+        "code": code,
+        "timestamp": datetime.utcnow().isoformat() + "Z",
+        "data": data,
+    }
+    if meta:
+        body["meta"] = meta
+    return jsonify(body), code
+
+
+def _tarif_to_dict(t):
+    return {
+        "id": t.id,
+        "entity_type": t.entity_type,
+        "entity_code": t.entity_code,
+        "type_prestataire": t.type_prestataire,
+        "base_remboursement": float(t.base_remboursement) if t.base_remboursement else None,
+        "taux_remboursement": t.taux_remboursement,
+        "part_inam": float(t.part_inam) if t.part_inam else None,
+        "part_assure": float(t.part_assure) if t.part_assure else None,
+        "date_debut": t.date_debut.isoformat() if t.date_debut else None,
+        "date_fin": t.date_fin.isoformat() if t.date_fin else None,
+        "active": t.date_fin is None,
+    }
+
+
+def _acte_to_dict(a, include_tarifs=True):
+    d = {
+        "id": a.id,
+        "code": a.code,
+        "libelle": a.libelle,
+        "statut": a.statut,
+        "article": a.article,
+        "chapitre": a.chapitre,
+        "titre": a.titre,
+        "extra_info": a.extra_info,
+        "first_seen_at": a.first_seen_at.isoformat() if a.first_seen_at else None,
+        "last_seen_at": a.last_seen_at.isoformat() if a.last_seen_at else None,
+    }
+    if include_tarifs:
+        tarifs = Tarif.query.filter_by(
+            entity_type="acte", entity_code=a.code, date_fin=None
+        ).all()
+        d["tarifs"] = [_tarif_to_dict(t) for t in tarifs]
+    return d
+
+
+def _produit_to_dict(p, include_tarifs=True):
+    d = {
+        "id": p.id,
+        "code": p.code,
+        "nom_commercial": p.nom_commercial,
+        "dci": p.dci,
+        "forme": p.forme,
+        "type_medicament": p.type_medicament,
+        "dosage": p.dosage,
+        "groupe_therapeutique": p.groupe_therapeutique,
+        "type_emballage": p.type_emballage,
+        "quantite": p.quantite,
+        "statut": p.statut,
+        "extra_info": p.extra_info,
+        "first_seen_at": p.first_seen_at.isoformat() if p.first_seen_at else None,
+        "last_seen_at": p.last_seen_at.isoformat() if p.last_seen_at else None,
+    }
+    if include_tarifs:
+        tarifs = Tarif.query.filter_by(
+            entity_type="medicament", entity_code=p.code, date_fin=None
+        ).all()
+        d["tarifs"] = [_tarif_to_dict(t) for t in tarifs]
+    return d
+
+
+# ---------------------------------------------------------------------------
+# Stats
+# ---------------------------------------------------------------------------
+
+@db_bp.route("/stats", methods=["GET"])
+@jwt_or_api_key_required
+def stats():
+    actes_count = apply_publish_filter(ActeMedical.query, ActeMedical).count()
+    produits_count = apply_publish_filter(ProduitPharmaceutique.query, ProduitPharmaceutique).count()
+    sejours_count = apply_publish_filter(SejourHospitalier.query, SejourHospitalier).count()
+    prestataires_count = apply_publish_filter(Prestataire.query, Prestataire).count()
+    prescripteurs_count = apply_publish_filter(Prescripteur.query, Prescripteur).count()
+    tarifs_count = Tarif.query.filter_by(date_fin=None).count()
+    tarifs_history = Tarif.query.count()
+    searches_count = SearchLog.query.count()
+
+    consumer_states = ConsumerState.query.all()
+    consumer = {}
+    for s in consumer_states:
+        consumer[s.module] = {
+            "current_prefix": s.current_prefix,
+            "current_offset": s.current_offset,
+            "total_processed": s.total_processed,
+            "cycle_count": s.cycle_count,
+            "last_run_at": s.last_run_at.isoformat() if s.last_run_at else None,
+        }
+
+    # Dernière mise à jour (max last_seen_at across actes and produits)
+    derniere_acte = db.session.query(func.max(ActeMedical.last_seen_at)).scalar()
+    derniere_produit = db.session.query(func.max(ProduitPharmaceutique.last_seen_at)).scalar()
+    dates = [d for d in [derniere_acte, derniere_produit] if d]
+    derniere_mise_a_jour = max(dates).isoformat() + "Z" if dates else None
+
+    return _resp(data={
+        "actes_count": actes_count,
+        "produits_count": produits_count,
+        "sejours_count": sejours_count,
+        "prestataires_count": prestataires_count,
+        "prescripteurs_count": prescripteurs_count,
+        "tarifs_active": tarifs_count,
+        "tarifs_total": tarifs_history,
+        "searches_count": searches_count,
+        "consumer": consumer,
+        "derniere_mise_a_jour": derniere_mise_a_jour,
+    })
+
+
+# ---------------------------------------------------------------------------
+# Actes
+# ---------------------------------------------------------------------------
+
+@db_bp.route("/actes", methods=["GET"])
+@jwt_or_api_key_required
+def list_actes():
+    page = max(1, int(request.args.get("page", 1)))
+    page_size = min(100, max(1, int(request.args.get("page_size", 20))))
+    search = request.args.get("search", "").strip()
+    chapitre = request.args.get("chapitre", "").strip()
+    statut = request.args.get("statut", "").strip()
+    type_prestataire = request.args.get("type_prestataire", "").strip()
+
+    q = apply_publish_filter(ActeMedical.query, ActeMedical)
+
+    if search:
+        q = q.filter(or_(
+            ActeMedical.code.ilike(f"%{search}%"),
+            ActeMedical.libelle.ilike(f"%{search}%"),
+        ))
+    if chapitre:
+        q = q.filter(ActeMedical.chapitre == chapitre)
+    if statut:
+        q = q.filter(ActeMedical.statut == statut)
+    if type_prestataire:
+        q = q.filter(ActeMedical.code.in_(
+            db.session.query(Tarif.entity_code).filter(
+                Tarif.entity_type == "acte",
+                Tarif.type_prestataire == type_prestataire,
+                Tarif.date_fin.is_(None),
+            )
+        ))
+
+    q = q.order_by(ActeMedical.code)
+    total = q.count()
+    items = q.offset((page - 1) * page_size).limit(page_size).all()
+
+    def acte_dict(a):
+        d = _acte_to_dict(a, include_tarifs=not type_prestataire)
+        if type_prestataire:
+            tarifs = Tarif.query.filter_by(
+                entity_type="acte", entity_code=a.code,
+                type_prestataire=type_prestataire, date_fin=None
+            ).all()
+            d["tarifs"] = [_tarif_to_dict(t) for t in tarifs]
+        return d
+
+    return _resp(
+        data={
+            "items": [acte_dict(a) for a in items],
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": max(1, (total + page_size - 1) // page_size),
+        },
+        message=f"{total} acte(s) trouvé(s)",
+    )
+
+
+@db_bp.route("/actes/chapitres", methods=["GET"])
+@jwt_or_api_key_required
+def actes_chapitres():
+    rows = db.session.query(ActeMedical.chapitre).filter(
+        ActeMedical.chapitre.isnot(None),
+        ActeMedical.chapitre != "",
+        ActeMedical.publish_status == "published",
+    ).distinct().order_by(ActeMedical.chapitre).all()
+    return _resp(data=[r[0] for r in rows])
+
+
+@db_bp.route("/actes/statuts", methods=["GET"])
+@jwt_or_api_key_required
+def actes_statuts():
+    rows = db.session.query(ActeMedical.statut).filter(
+        ActeMedical.statut.isnot(None),
+        ActeMedical.statut != "",
+        ActeMedical.publish_status == "published",
+    ).distinct().order_by(ActeMedical.statut).all()
+    return _resp(data=[r[0] for r in rows])
+
+
+@db_bp.route("/actes/export", methods=["GET"])
+@jwt_or_api_key_required
+def export_actes():
+    page = max(1, request.args.get("page", 1, type=int))
+    page_size = min(5000, max(1, request.args.get("page_size", 1000, type=int)))
+
+    q = ActeMedical.query.filter_by(publish_status="published").order_by(ActeMedical.code)
+    total = q.count()
+    items = q.offset((page - 1) * page_size).limit(page_size).all()
+
+    return _resp(data={
+        "items": [_acte_to_dict(a, include_tarifs=True) for a in items],
+        "total": total, "page": page, "page_size": page_size,
+        "total_pages": max(1, (total + page_size - 1) // page_size),
+    })
+
+
+@db_bp.route("/actes/<string:code>", methods=["GET"])
+@jwt_or_api_key_required
+def get_acte(code):
+    q = apply_publish_filter(ActeMedical.query, ActeMedical)
+    acte = q.filter_by(code=code.strip()).first()
+    if not acte:
+        return _resp(error="Acte not found", code=404)
+
+    d = _acte_to_dict(acte, include_tarifs=False)
+    all_tarifs = Tarif.query.filter_by(
+        entity_type="acte", entity_code=acte.code
+    ).order_by(Tarif.date_debut.desc()).all()
+    d["tarifs"] = [_tarif_to_dict(t) for t in all_tarifs]
+    return _resp(data=d)
+
+
+# ---------------------------------------------------------------------------
+# Produits
+# ---------------------------------------------------------------------------
+
+@db_bp.route("/produits", methods=["GET"])
+@jwt_or_api_key_required
+def list_produits():
+    page = max(1, int(request.args.get("page", 1)))
+    page_size = min(100, max(1, int(request.args.get("page_size", 20))))
+    search = request.args.get("search", "").strip()
+    type_medicament = request.args.get("type_medicament", "").strip()
+    forme = request.args.get("forme", "").strip()
+    statut = request.args.get("statut", "").strip()
+    groupe_therapeutique = request.args.get("groupe_therapeutique", "").strip()
+
+    q = apply_publish_filter(ProduitPharmaceutique.query, ProduitPharmaceutique)
+
+    if search:
+        q = q.filter(or_(
+            ProduitPharmaceutique.code.ilike(f"%{search}%"),
+            ProduitPharmaceutique.nom_commercial.ilike(f"%{search}%"),
+            ProduitPharmaceutique.dci.ilike(f"%{search}%"),
+        ))
+    if type_medicament:
+        q = q.filter(ProduitPharmaceutique.type_medicament == type_medicament)
+    if forme:
+        q = q.filter(ProduitPharmaceutique.forme == forme)
+    if statut:
+        q = q.filter(ProduitPharmaceutique.statut == statut)
+    if groupe_therapeutique:
+        q = q.filter(ProduitPharmaceutique.groupe_therapeutique == groupe_therapeutique)
+
+    q = q.order_by(ProduitPharmaceutique.code)
+    total = q.count()
+    items = q.offset((page - 1) * page_size).limit(page_size).all()
+
+    return _resp(
+        data={
+            "items": [_produit_to_dict(p) for p in items],
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": max(1, (total + page_size - 1) // page_size),
+        },
+        message=f"{total} produit(s) trouvé(s)",
+    )
+
+
+@db_bp.route("/produits/types", methods=["GET"])
+@jwt_or_api_key_required
+def produits_types():
+    rows = db.session.query(ProduitPharmaceutique.type_medicament).filter(
+        ProduitPharmaceutique.type_medicament.isnot(None),
+        ProduitPharmaceutique.type_medicament != "",
+        ProduitPharmaceutique.publish_status == "published",
+    ).distinct().order_by(ProduitPharmaceutique.type_medicament).all()
+    return _resp(data=[r[0] for r in rows])
+
+
+@db_bp.route("/produits/formes", methods=["GET"])
+@jwt_or_api_key_required
+def produits_formes():
+    rows = db.session.query(ProduitPharmaceutique.forme).filter(
+        ProduitPharmaceutique.forme.isnot(None),
+        ProduitPharmaceutique.forme != "",
+        ProduitPharmaceutique.publish_status == "published",
+    ).distinct().order_by(ProduitPharmaceutique.forme).all()
+    return _resp(data=[r[0] for r in rows])
+
+
+@db_bp.route("/produits/statuts", methods=["GET"])
+@jwt_or_api_key_required
+def produits_statuts():
+    rows = db.session.query(ProduitPharmaceutique.statut).filter(
+        ProduitPharmaceutique.statut.isnot(None),
+        ProduitPharmaceutique.statut != "",
+        ProduitPharmaceutique.publish_status == "published",
+    ).distinct().order_by(ProduitPharmaceutique.statut).all()
+    return _resp(data=[r[0] for r in rows])
+
+
+@db_bp.route("/produits/groupes-therapeutiques", methods=["GET"])
+@jwt_or_api_key_required
+def produits_groupes_therapeutiques():
+    rows = db.session.query(ProduitPharmaceutique.groupe_therapeutique).filter(
+        ProduitPharmaceutique.groupe_therapeutique.isnot(None),
+        ProduitPharmaceutique.groupe_therapeutique != "",
+        ProduitPharmaceutique.publish_status == "published",
+    ).distinct().order_by(ProduitPharmaceutique.groupe_therapeutique).all()
+    return _resp(data=[r[0] for r in rows])
+
+
+@db_bp.route("/produits/export", methods=["GET"])
+@jwt_or_api_key_required
+def export_produits():
+    page = max(1, request.args.get("page", 1, type=int))
+    page_size = min(5000, max(1, request.args.get("page_size", 1000, type=int)))
+
+    q = ProduitPharmaceutique.query.filter_by(publish_status="published").order_by(ProduitPharmaceutique.code)
+    total = q.count()
+    items = q.offset((page - 1) * page_size).limit(page_size).all()
+
+    return _resp(data={
+        "items": [_produit_to_dict(p, include_tarifs=True) for p in items],
+        "total": total, "page": page, "page_size": page_size,
+        "total_pages": max(1, (total + page_size - 1) // page_size),
+    })
+
+
+@db_bp.route("/produits/<string:code>", methods=["GET"])
+@jwt_or_api_key_required
+def get_produit(code):
+    q = apply_publish_filter(ProduitPharmaceutique.query, ProduitPharmaceutique)
+    prod = q.filter_by(code=code.strip()).first()
+    if not prod:
+        return _resp(error="Produit not found", code=404)
+
+    d = _produit_to_dict(prod, include_tarifs=False)
+    all_tarifs = Tarif.query.filter_by(
+        entity_type="medicament", entity_code=prod.code
+    ).order_by(Tarif.date_debut.desc()).all()
+    d["tarifs"] = [_tarif_to_dict(t) for t in all_tarifs]
+    return _resp(data=d)
+
+
+# ---------------------------------------------------------------------------
+# Séjours Hospitaliers
+# ---------------------------------------------------------------------------
+
+def _sejour_to_dict(s):
+    return {
+        "id": s.id,
+        "type_prestataire": s.type_prestataire,
+        "salle_hospitalisation": s.salle_hospitalisation,
+        "libelle_duree_sejour": s.libelle_duree_sejour,
+        "jour_debut": s.jour_debut,
+        "jour_fin": s.jour_fin,
+        "base_remboursement": float(s.base_remboursement) if s.base_remboursement else 0,
+        "taux_prise_en_charge": float(s.taux_prise_en_charge) if s.taux_prise_en_charge else 0,
+    }
+
+
+@db_bp.route("/sejours", methods=["GET"])
+@jwt_or_api_key_required
+def list_sejours():
+    page = max(1, int(request.args.get("page", 1)))
+    page_size = min(100, max(1, int(request.args.get("page_size", 20))))
+    type_prestataire = request.args.get("type_prestataire", "").strip()
+    salle = request.args.get("salle", "").strip()
+    duree = request.args.get("duree", "").strip()
+    search = request.args.get("search", "").strip()
+
+    q = apply_publish_filter(SejourHospitalier.query, SejourHospitalier)
+
+    if type_prestataire:
+        q = q.filter(SejourHospitalier.type_prestataire == type_prestataire)
+    if salle:
+        q = q.filter(SejourHospitalier.salle_hospitalisation == salle)
+    if duree:
+        q = q.filter(SejourHospitalier.libelle_duree_sejour == duree)
+    if search:
+        q = q.filter(or_(
+            SejourHospitalier.type_prestataire.ilike(f"%{search}%"),
+            SejourHospitalier.salle_hospitalisation.ilike(f"%{search}%"),
+        ))
+
+    q = q.order_by(SejourHospitalier.type_prestataire, SejourHospitalier.salle_hospitalisation, SejourHospitalier.jour_debut)
+    total = q.count()
+    items = q.offset((page - 1) * page_size).limit(page_size).all()
+
+    return _resp(
+        data={
+            "items": [_sejour_to_dict(s) for s in items],
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": max(1, (total + page_size - 1) // page_size),
+        },
+        message=f"{total} séjour(s) trouvé(s)",
+    )
+
+
+@db_bp.route("/sejours/types-prestataire", methods=["GET"])
+@jwt_or_api_key_required
+def sejours_types_prestataire():
+    rows = db.session.query(SejourHospitalier.type_prestataire).filter(
+        SejourHospitalier.publish_status == "published",
+    ).distinct().order_by(
+        SejourHospitalier.type_prestataire
+    ).all()
+    return _resp(data=[r[0] for r in rows])
+
+
+@db_bp.route("/sejours/salles", methods=["GET"])
+@jwt_or_api_key_required
+def sejours_salles():
+    rows = db.session.query(SejourHospitalier.salle_hospitalisation).filter(
+        SejourHospitalier.publish_status == "published",
+    ).distinct().order_by(
+        SejourHospitalier.salle_hospitalisation
+    ).all()
+    return _resp(data=[r[0] for r in rows])
+
+
+@db_bp.route("/sejours/durees", methods=["GET"])
+@jwt_or_api_key_required
+def sejours_durees():
+    rows = db.session.query(
+        SejourHospitalier.libelle_duree_sejour,
+        func.min(SejourHospitalier.jour_debut).label("min_debut"),
+    ).filter(
+        SejourHospitalier.publish_status == "published",
+    ).group_by(
+        SejourHospitalier.libelle_duree_sejour
+    ).order_by("min_debut").all()
+    return _resp(data=[r[0] for r in rows])
+
+
+@db_bp.route("/sejours/export", methods=["GET"])
+@jwt_or_api_key_required
+def export_sejours():
+    page = max(1, request.args.get("page", 1, type=int))
+    page_size = min(5000, max(1, request.args.get("page_size", 1000, type=int)))
+
+    q = SejourHospitalier.query.filter_by(publish_status="published").order_by(
+        SejourHospitalier.type_prestataire, SejourHospitalier.salle_hospitalisation, SejourHospitalier.jour_debut
+    )
+    total = q.count()
+    items = q.offset((page - 1) * page_size).limit(page_size).all()
+
+    return _resp(data={
+        "items": [_sejour_to_dict(s) for s in items],
+        "total": total, "page": page, "page_size": page_size,
+        "total_pages": max(1, (total + page_size - 1) // page_size),
+    })
+
+
+# ---------------------------------------------------------------------------
+# Prestataires conventionnés
+# ---------------------------------------------------------------------------
+
+def _prestataire_to_dict(p):
+    return {
+        "id": p.id,
+        "code": p.code,
+        "nom": p.nom,
+        "type_prestataire": p.type_prestataire,
+        "region": p.region,
+        "statut": p.statut,
+        "telephone": p.telephone,
+        "extra_info": p.extra_info,
+        "first_seen_at": p.first_seen_at.isoformat() if p.first_seen_at else None,
+        "last_seen_at": p.last_seen_at.isoformat() if p.last_seen_at else None,
+    }
+
+
+@db_bp.route("/prestataires", methods=["GET"])
+@jwt_or_api_key_required
+def list_prestataires():
+    page = max(1, int(request.args.get("page", 1)))
+    page_size = min(100, max(1, int(request.args.get("page_size", 20))))
+    search = request.args.get("search", "").strip()
+    region = request.args.get("region", "").strip()
+    type_prestataire = request.args.get("type_prestataire", "").strip()
+    statut = request.args.get("statut", "").strip()
+
+    q = apply_publish_filter(Prestataire.query, Prestataire)
+
+    if search:
+        q = q.filter(or_(
+            Prestataire.code.ilike(f"%{search}%"),
+            Prestataire.nom.ilike(f"%{search}%"),
+        ))
+    if region:
+        q = q.filter(Prestataire.region == region)
+    if type_prestataire:
+        q = q.filter(Prestataire.type_prestataire == type_prestataire)
+    if statut:
+        q = q.filter(Prestataire.statut == statut)
+
+    q = q.order_by(Prestataire.nom)
+    total = q.count()
+    items = q.offset((page - 1) * page_size).limit(page_size).all()
+
+    return _resp(
+        data={
+            "items": [_prestataire_to_dict(p) for p in items],
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": max(1, (total + page_size - 1) // page_size),
+        },
+        message=f"{total} prestataire(s) trouvé(s)",
+    )
+
+
+@db_bp.route("/prestataires/regions", methods=["GET"])
+@jwt_or_api_key_required
+def prestataires_regions():
+    rows = db.session.query(Prestataire.region).filter(
+        Prestataire.region.isnot(None),
+        Prestataire.region != "",
+        Prestataire.publish_status == "published",
+    ).distinct().order_by(Prestataire.region).all()
+    return _resp(data=[r[0] for r in rows])
+
+
+@db_bp.route("/prestataires/types", methods=["GET"])
+@jwt_or_api_key_required
+def prestataires_types():
+    rows = db.session.query(Prestataire.type_prestataire).filter(
+        Prestataire.type_prestataire.isnot(None),
+        Prestataire.type_prestataire != "",
+        Prestataire.publish_status == "published",
+    ).distinct().order_by(Prestataire.type_prestataire).all()
+    return _resp(data=[r[0] for r in rows])
+
+
+@db_bp.route("/prestataires/statuts", methods=["GET"])
+@jwt_or_api_key_required
+def prestataires_statuts():
+    rows = db.session.query(Prestataire.statut).filter(
+        Prestataire.statut.isnot(None),
+        Prestataire.statut != "",
+        Prestataire.publish_status == "published",
+    ).distinct().order_by(Prestataire.statut).all()
+    return _resp(data=[r[0] for r in rows])
+
+
+@db_bp.route("/prestataires/export", methods=["GET"])
+@jwt_or_api_key_required
+def export_prestataires():
+    page = max(1, request.args.get("page", 1, type=int))
+    page_size = min(5000, max(1, request.args.get("page_size", 1000, type=int)))
+
+    q = Prestataire.query.filter_by(publish_status="published").order_by(Prestataire.nom)
+    total = q.count()
+    items = q.offset((page - 1) * page_size).limit(page_size).all()
+
+    return _resp(data={
+        "items": [_prestataire_to_dict(p) for p in items],
+        "total": total, "page": page, "page_size": page_size,
+        "total_pages": max(1, (total + page_size - 1) // page_size),
+    })
+
+
+@db_bp.route("/prestataires/<string:code>", methods=["GET"])
+@jwt_or_api_key_required
+def get_prestataire(code):
+    q = apply_publish_filter(Prestataire.query, Prestataire)
+    prest = q.filter_by(code=code.strip()).first()
+    if not prest:
+        return _resp(error="Prestataire not found", code=404)
+    return _resp(data=_prestataire_to_dict(prest))
+
+
+# ---------------------------------------------------------------------------
+# Global types prestataire (union of actes tarifs + séjours)
+# ---------------------------------------------------------------------------
+
+@db_bp.route("/types-prestataire", methods=["GET"])
+@jwt_or_api_key_required
+def global_types_prestataire():
+    # Return all types from lookup table with their level
+    types = TypePrestataire.query.order_by(TypePrestataire.niveau_soins, TypePrestataire.nom).all()
+    return _resp(data=[
+        {"nom": t.nom, "level": t.niveau_soins}
+        for t in types
+    ])
+
+
+# ---------------------------------------------------------------------------
+# Tarifs history
+# ---------------------------------------------------------------------------
+
+@db_bp.route("/tarifs/history/<string:entity_type>/<string:entity_code>", methods=["GET"])
+@jwt_or_api_key_required
+def tarifs_history(entity_type, entity_code):
+    tarifs = Tarif.query.filter_by(
+        entity_type=entity_type, entity_code=entity_code.strip()
+    ).order_by(Tarif.type_prestataire, Tarif.date_debut.desc()).all()
+
+    return _resp(data={
+        "entity_type": entity_type,
+        "entity_code": entity_code,
+        "tarifs": [_tarif_to_dict(t) for t in tarifs],
+        "count": len(tarifs),
+    })
+
+
+# ---------------------------------------------------------------------------
+# Simulation: Séjour Hospitalier
+# ---------------------------------------------------------------------------
+
+@db_bp.route("/simulation/sejour", methods=["GET"])
+@jwt_or_api_key_required
+def simulation_sejour():
+    type_prestataire = request.args.get("type_prestataire", "").strip()
+    salle = request.args.get("salle", "").strip()
+    duree = int(request.args.get("duree_sejour", 1))
+    prix_journalier = request.args.get("prix_journalier", "").strip()
+
+    if not type_prestataire or not salle or duree < 1:
+        return _resp(error="type_prestataire, salle, duree_sejour required", code=400)
+
+    duree = min(duree, 365)
+
+    tranches = SejourHospitalier.query.filter_by(
+        type_prestataire=type_prestataire,
+        salle_hospitalisation=salle,
+    ).filter(
+        SejourHospitalier.publish_status == "published",
+    ).order_by(SejourHospitalier.jour_debut).all()
+
+    if not tranches:
+        return _resp(data={"message": "Aucun tarif trouvé pour cette combinaison"})
+
+    tranche_ranges = []
+    for i, t in enumerate(tranches):
+        start = t.jour_debut
+        if t.jour_fin:
+            end = t.jour_fin
+        elif i + 1 < len(tranches):
+            end = tranches[i + 1].jour_debut - 1
+        else:
+            end = 999
+        tranche_ranges.append({
+            "label": t.libelle_duree_sejour,
+            "jour_debut": start,
+            "jour_fin": end,
+            "tarif_unitaire": float(t.base_remboursement) if t.base_remboursement else 0,
+            "taux_prise_en_charge": float(t.taux_prise_en_charge) if t.taux_prise_en_charge else 0,
+        })
+
+    prix_j = float(prix_journalier) if prix_journalier else None
+    detail_jours = []
+    tranche_stats = {}
+    cumul = 0
+
+    for day in range(1, duree + 1):
+        current_tranche = tranche_ranges[-1]
+        for tr in tranche_ranges:
+            if tr["jour_debut"] <= day <= tr["jour_fin"]:
+                current_tranche = tr
+                break
+
+        tarif = current_tranche["tarif_unitaire"]
+        tarif_jour = prix_j if prix_j is not None else tarif
+        cumul += tarif_jour
+
+        label = current_tranche["label"]
+        if label not in tranche_stats:
+            tranche_stats[label] = {
+                "label": label,
+                "jour_debut": current_tranche["jour_debut"],
+                "jour_fin": current_tranche["jour_fin"],
+                "tarif_unitaire": tarif,
+                "taux_prise_en_charge": current_tranche["taux_prise_en_charge"],
+                "nb_jours_appliques": 0,
+                "sous_total": 0,
+                "sous_total_sejour": 0,
+            }
+        tranche_stats[label]["nb_jours_appliques"] += 1
+        tranche_stats[label]["sous_total"] += tarif
+        tranche_stats[label]["sous_total_sejour"] += tarif_jour
+
+        detail_jours.append({
+            "jour": day,
+            "tranche": label,
+            "tarif_unitaire": tarif,
+            "tarif_jour_total": tarif_jour,
+            "cumul": cumul,
+            "taux_prise_en_charge": current_tranche["taux_prise_en_charge"],
+        })
+
+    total_pbr = sum(s["sous_total"] for s in tranche_stats.values())
+    total_sejour = sum(s["sous_total_sejour"] for s in tranche_stats.values())
+    base_calcul = min(total_sejour, total_pbr)
+
+    total_remboursable = 0
+    for s in tranche_stats.values():
+        base_tranche = min(s["sous_total_sejour"], s["sous_total"])
+        total_remboursable += (s["taux_prise_en_charge"] / 100) * base_tranche
+
+    total_remboursable = round(total_remboursable)
+    part_patient = total_sejour - total_remboursable
+    taux_moyen = (total_remboursable / base_calcul * 100) if base_calcul > 0 else 0
+
+    tranches_result = []
+    for tr in tranche_ranges:
+        label = tr["label"]
+        if label in tranche_stats:
+            s = tranche_stats[label]
+            tranches_result.append({
+                "label": s["label"],
+                "jour_debut": s["jour_debut"],
+                "jour_fin": min(s["jour_fin"], duree) if s["jour_fin"] < 999 else duree,
+                "tarif_unitaire": s["tarif_unitaire"],
+                "taux_prise_en_charge": s["taux_prise_en_charge"],
+                "nb_jours_appliques": s["nb_jours_appliques"],
+                "sous_total": s["sous_total"],
+                "sous_total_sejour": s["sous_total_sejour"] if prix_j is not None else None,
+            })
+
+    return _resp(data={
+        "type_prestataire": type_prestataire,
+        "salle": salle,
+        "duree_sejour": duree,
+        "tranches": tranches_result,
+        "detail_jours": detail_jours,
+        "total_sejour": total_sejour,
+        "total_pbr": total_pbr,
+        "base_calcul_remboursement": base_calcul,
+        "total_remboursable": total_remboursable,
+        "part_patient": part_patient,
+        "taux_moyen": round(taux_moyen, 2),
+        "message": None,
+    })
+
+
+# ---------------------------------------------------------------------------
+# Cross-module DB search
+# ---------------------------------------------------------------------------
+
+@db_bp.route("/search", methods=["GET"])
+@jwt_or_api_key_required
+def db_search():
+    q = request.args.get("q", "").strip()
+    limit = min(50, max(1, int(request.args.get("limit", 10))))
+
+    if not q:
+        return _resp(error="Parameter 'q' is required", code=400)
+
+    actes = apply_publish_filter(ActeMedical.query, ActeMedical).filter(or_(
+        ActeMedical.code.ilike(f"%{q}%"),
+        ActeMedical.libelle.ilike(f"%{q}%"),
+    )).limit(limit).all()
+
+    produits = apply_publish_filter(ProduitPharmaceutique.query, ProduitPharmaceutique).filter(or_(
+        ProduitPharmaceutique.code.ilike(f"%{q}%"),
+        ProduitPharmaceutique.nom_commercial.ilike(f"%{q}%"),
+        ProduitPharmaceutique.dci.ilike(f"%{q}%"),
+    )).limit(limit).all()
+
+    prestataires = apply_publish_filter(Prestataire.query, Prestataire).filter(or_(
+        Prestataire.code.ilike(f"%{q}%"),
+        Prestataire.nom.ilike(f"%{q}%"),
+    )).limit(limit).all()
+
+    prescripteurs = apply_publish_filter(Prescripteur.query, Prescripteur).filter(or_(
+        Prescripteur.code.ilike(f"%{q}%"),
+        Prescripteur.nom.ilike(f"%{q}%"),
+        Prescripteur.prenom.ilike(f"%{q}%"),
+        Prescripteur.specialite.ilike(f"%{q}%"),
+    )).limit(limit).all()
+
+    return _resp(data={
+        "actes": [_acte_to_dict(a) for a in actes],
+        "produits": [_produit_to_dict(p) for p in produits],
+        "prestataires": [_prestataire_to_dict(p) for p in prestataires],
+        "prescripteurs": [_prescripteur_to_dict(p) for p in prescripteurs],
+        "actes_count": len(actes),
+        "produits_count": len(produits),
+        "prestataires_count": len(prestataires),
+        "prescripteurs_count": len(prescripteurs),
+    })
+
+
+# ---------------------------------------------------------------------------
+# Prescripteurs
+# ---------------------------------------------------------------------------
+
+def _prescripteur_to_dict(p):
+    return {
+        "id": p.id,
+        "code": p.code,
+        "nom": p.nom,
+        "prenom": p.prenom,
+        "specialite": p.specialite,
+        "corps": p.corps,
+        "telephone": p.telephone,
+        "telephone2": p.telephone2,
+        "email": p.email,
+        "adresse": p.adresse,
+        "statut": p.statut,
+    }
+
+
+@db_bp.route("/prescripteurs", methods=["GET"])
+@jwt_or_api_key_required
+def list_prescripteurs():
+    page = max(1, int(request.args.get("page", 1)))
+    page_size = min(100, max(1, int(request.args.get("page_size", 20))))
+    search = request.args.get("search", "").strip()
+    specialite = request.args.get("specialite", "").strip()
+    corps = request.args.get("corps", "").strip()
+    statut = request.args.get("statut", "").strip()
+
+    q = apply_publish_filter(Prescripteur.query, Prescripteur)
+
+    if search:
+        q = q.filter(or_(
+            Prescripteur.code.ilike(f"%{search}%"),
+            Prescripteur.nom.ilike(f"%{search}%"),
+            Prescripteur.prenom.ilike(f"%{search}%"),
+            Prescripteur.specialite.ilike(f"%{search}%"),
+        ))
+    if specialite:
+        q = q.filter(Prescripteur.specialite == specialite)
+    if corps:
+        q = q.filter(Prescripteur.corps == corps)
+    if statut:
+        q = q.filter(Prescripteur.statut == int(statut))
+
+    total = q.count()
+    items = q.order_by(Prescripteur.nom, Prescripteur.prenom).offset((page - 1) * page_size).limit(page_size).all()
+
+    return _resp(data={
+        "items": [_prescripteur_to_dict(p) for p in items],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": (total + page_size - 1) // page_size,
+    })
+
+
+@db_bp.route("/prescripteurs/export", methods=["GET"])
+@jwt_or_api_key_required
+def export_prescripteurs():
+    page = max(1, request.args.get("page", 1, type=int))
+    page_size = min(5000, max(1, request.args.get("page_size", 1000, type=int)))
+
+    q = Prescripteur.query.filter_by(publish_status="published").order_by(Prescripteur.nom, Prescripteur.prenom)
+    total = q.count()
+    items = q.offset((page - 1) * page_size).limit(page_size).all()
+
+    return _resp(data={
+        "items": [_prescripteur_to_dict(p) for p in items],
+        "total": total, "page": page, "page_size": page_size,
+        "total_pages": max(1, (total + page_size - 1) // page_size),
+    })
+
+
+@db_bp.route("/prescripteurs/<code>", methods=["GET"])
+@jwt_or_api_key_required
+def get_prescripteur(code):
+    q = apply_publish_filter(Prescripteur.query, Prescripteur)
+    p = q.filter_by(code=code).first()
+    if not p:
+        return _resp(error="Prescripteur non trouvé", code=404)
+    return _resp(data=_prescripteur_to_dict(p))
+
+
+@db_bp.route("/prescripteurs/specialites", methods=["GET"])
+@jwt_or_api_key_required
+def prescripteurs_specialites():
+    rows = db.session.query(Prescripteur.specialite).filter(
+        Prescripteur.specialite.isnot(None),
+        Prescripteur.publish_status == "published",
+    ).distinct().order_by(Prescripteur.specialite).all()
+    return _resp(data=[r[0] for r in rows if r[0]])
+
+
+@db_bp.route("/prescripteurs/corps", methods=["GET"])
+@jwt_or_api_key_required
+def prescripteurs_corps():
+    rows = db.session.query(Prescripteur.corps).filter(
+        Prescripteur.corps.isnot(None),
+        Prescripteur.publish_status == "published",
+    ).distinct().order_by(Prescripteur.corps).all()
+    return _resp(data=[r[0] for r in rows if r[0]])

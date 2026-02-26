@@ -1,23 +1,51 @@
 version: "3.8"
 
 services:
+  # ---------- PostgreSQL ----------
+  postgres:
+    image: postgres:16-alpine
+    container_name: prestaplus-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: prestaplus
+      POSTGRES_PASSWORD: prestaplus
+      POSTGRES_DB: prestaplus
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U prestaplus"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ---------- Web API ----------
   prestaplus-proxy:
+    # image: liksoft/refamu-cnss-proxy:latest
     build: .
     container_name: prestaplus-proxy
     restart: unless-stopped
     ports:
-      - "5000:5000"
+      - "5001:5001"
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
       # PrestaPlus target
       - PRESTAPLUS_BASE_URL=https://prestaplus.inam.tg
+      # Database
+      - DATABASE_URL=postgresql://prestaplus:prestaplus@postgres:5432/prestaplus
+      # JWT — CHANGE IN PRODUCTION
+      - JWT_SECRET_KEY=change-me-in-production
+      - JWT_ACCESS_TOKEN_EXPIRES=3600
+      - JWT_REFRESH_TOKEN_EXPIRES=2592000
       # Cache: 5 minutes TTL
       - CACHE_ENABLED=true
       - CACHE_TTL_SECONDS=300
       # Rate limiting: 60 requests per minute per IP
       - RATE_LIMIT_MAX_REQUESTS=60
       - RATE_LIMIT_WINDOW_SECONDS=60
-      # Optional API key (uncomment and set for production)
-      # - API_KEY=your-secret-api-key-here
       # Timeout for requests to PrestaPlus
       - REQUEST_TIMEOUT=15
       # CORS: restrict to SIAMU domain in production
@@ -25,8 +53,56 @@ services:
       - CORS_ORIGINS=*
       # Logging
       - LOG_LEVEL=INFO
+      # Flask
+      - FLASK_APP=app.py
+      # Default API admin user (created on first boot)
+      - API_ADMIN_USER=admin
+      - API_ADMIN_PASSWORD=password123
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:5000/api/v1/health"]
-      interval: 30s
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5001/api/v1/health')\""]
+      interval: 15s
       timeout: 10s
-      retries: 3
+      retries: 5
+      start_period: 15s
+
+  # ---------- Consumer (crawler) ----------
+  prestaplus-consumer:
+    # image: liksoft/refamu-cnss-proxy:latest
+    build: .
+    container_name: prestaplus-consumer
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      prestaplus-proxy:
+        condition: service_started
+    entrypoint: ["python", "consumer.py"]
+    command: []
+    environment:
+      - PRESTAPLUS_BASE_URL=https://prestaplus.inam.tg
+      - DATABASE_URL=postgresql://prestaplus:prestaplus@postgres:5432/prestaplus
+      - JWT_SECRET_KEY=change-me-in-production
+      - CONSUMER_INTERVAL_SECONDS=30
+      - CONSUMER_BATCH_SIZE=50
+      - REQUEST_TIMEOUT=5
+      - LOG_LEVEL=INFO
+      - FLASK_APP=app.py
+
+  # ---------- Next.js Web App ----------
+  prestaplus-web:
+    # image: liksoft/refamu-cnss-web:latest
+    build: ./web
+    container_name: prestaplus-web
+    restart: unless-stopped
+    ports:
+      - "3200:3000"
+    depends_on:
+      prestaplus-proxy:
+        condition: service_healthy
+    environment:
+      - NEXT_PUBLIC_API_URL=http://prestaplus-proxy:5001
+      - NEXT_PUBLIC_API_USER=admin
+      - NEXT_PUBLIC_API_PASSWORD=password123
+
+volumes:
+  pgdata:

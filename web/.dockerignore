@@ -1,0 +1,10 @@
+node_modules/
+.next/
+.git/
+.gitignore
+.env*
+.vscode/
+.idea/
+*.md
+*.log
+.DS_Store

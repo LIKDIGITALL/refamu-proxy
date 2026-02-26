@@ -1,7 +1,29 @@
+# Python
 venv/
 __pycache__/
 *.pyc
 *.pyo
+*.pyd
+*.egg-info/
+dist/
+build/
+
+# Environment
 .env
+
+# Logs
 *.log
+
+# OS
 .DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+
+# Docker
+build-info.json
+
+# Data (large files)
+data/*.xlsx

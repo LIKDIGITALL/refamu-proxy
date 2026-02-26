@@ -1,0 +1,1429 @@
+{
+  "info": {
+    "name": "REFERAMU API Complète — CNSS & TNS",
+    "description": "Collection Postman COMPLÈTE de l'API REFERAMU.\n\nContient :\n- Auth JWT (login, refresh, register)\n- API v1 — Proxy live prestaplus.inam.tg (actes, médicaments, pathologies, bénéficiaires, prestataires)\n- API v2/db — Données PostgreSQL CNSS (actes, produits, séjours, prestataires, prescripteurs, tarifs, simulation)\n- API v2/tns — Référentiel TNS (catégories, groupes, actes, produits, hospitalisation, simulation, search)\n\nVariables :\n- `base_url` : URL de l'API (default: http://localhost:5001)\n- `access_token` : Rempli automatiquement après login\n- `refresh_token` : Rempli automatiquement après login\n\nWorkflow :\n1. Exécutez 'Login' en premier pour obtenir les tokens\n2. Tous les autres endpoints utilisent automatiquement le Bearer token",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:5001" },
+    { "key": "access_token", "value": "" },
+    { "key": "refresh_token", "value": "" }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{access_token}}", "type": "string" }]
+  },
+  "item": [
+    {
+      "name": "🔐 Auth",
+      "description": "Authentification JWT — login, refresh, register. Exécutez Login en premier.",
+      "item": [
+        {
+          "name": "Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    var json = pm.response.json();",
+                  "    pm.collectionVariables.set('access_token', json.data.access_token);",
+                  "    pm.collectionVariables.set('refresh_token', json.data.refresh_token);",
+                  "    pm.test('Login successful — tokens saved', function() {",
+                  "        pm.expect(json.success).to.be.true;",
+                  "        pm.expect(json.data.access_token).to.not.be.empty;",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"password123\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/login",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "login"]
+            },
+            "description": "Authentifie un utilisateur et retourne access_token + refresh_token.\nLes tokens sont automatiquement sauvegardés dans les variables de collection."
+          }
+        },
+        {
+          "name": "Refresh Token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "    var json = pm.response.json();",
+                  "    pm.collectionVariables.set('access_token', json.data.access_token);",
+                  "    pm.test('Token refreshed', function() {",
+                  "        pm.expect(json.success).to.be.true;",
+                  "    });",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "bearer",
+              "bearer": [{ "key": "token", "value": "{{refresh_token}}", "type": "string" }]
+            },
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/refresh",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "refresh"]
+            },
+            "description": "Renouvelle l'access token via le refresh token."
+          }
+        },
+        {
+          "name": "Register (créer utilisateur)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"nouveau_user\",\n  \"password\": \"motdepasse8chars\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/auth/register",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "auth", "register"]
+            },
+            "description": "Crée un nouveau compte API. Nécessite un access_token valide."
+          }
+        }
+      ]
+    },
+    {
+      "name": "📡 v1 — Proxy Live (prestaplus.inam.tg)",
+      "description": "Endpoints qui scrape prestaplus.inam.tg en temps réel. Plus lent que v2 mais données toujours à jour.",
+      "item": [
+        {
+          "name": "Health (public)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/health",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "health"]
+            },
+            "description": "État de santé du proxy. Public, pas de token requis."
+          }
+        },
+        {
+          "name": "Modules disponibles (public)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/modules",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "modules"]
+            },
+            "description": "Liste des modules disponibles avec leurs endpoints et paramètres."
+          }
+        },
+        {
+          "name": "Actes — Recherche",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/actes?code=A&page=1&limit=10",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "actes"],
+              "query": [
+                { "key": "code", "value": "A" },
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "10" }
+              ]
+            },
+            "description": "Recherche d'actes médicaux via scraping live. Résultats enrichis avec tarifs."
+          }
+        },
+        {
+          "name": "Actes — Détails",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/actes/A001/details",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "actes", "A001", "details"]
+            },
+            "description": "Détails d'un acte (info + tarifs par type prestataire)."
+          }
+        },
+        {
+          "name": "Actes — Tous (bulk)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/actes/all?prefixes=A,B",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "actes", "all"],
+              "query": [{ "key": "prefixes", "value": "A,B", "description": "Préfixes à parcourir (défaut: A-Z)" }]
+            },
+            "description": "Récupère tous les actes en itérant les préfixes. Peut être lent."
+          }
+        },
+        {
+          "name": "Médicaments — Recherche",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/medicaments?dci=paracetamol&page=1&limit=10",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "medicaments"],
+              "query": [
+                { "key": "code", "value": "", "disabled": true },
+                { "key": "dci", "value": "paracetamol" },
+                { "key": "type_medicament", "value": "", "disabled": true },
+                { "key": "nom_commercial", "value": "", "disabled": true },
+                { "key": "groupe_therapeutique", "value": "", "disabled": true },
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "10" }
+              ]
+            },
+            "description": "Recherche de médicaments avec filtres multiples."
+          }
+        },
+        {
+          "name": "Médicaments — Détails",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/medicaments/MED001/details",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "medicaments", "MED001", "details"]
+            }
+          }
+        },
+        {
+          "name": "Médicaments — Substitutions",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/medicaments/MED001/substitutions",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "medicaments", "MED001", "substitutions"]
+            },
+            "description": "Médicaments substituables pour un médicament donné."
+          }
+        },
+        {
+          "name": "Médicaments — Types (public)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/medicaments/types",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "medicaments", "types"]
+            },
+            "description": "Types de médicaments disponibles (CAMEG, GENERIQUE, SPECIALITE, etc.)."
+          }
+        },
+        {
+          "name": "Médicaments — Tous (bulk)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/medicaments/all?prefixes=A,B&type_medicament=GENERIQUE",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "medicaments", "all"],
+              "query": [
+                { "key": "prefixes", "value": "A,B" },
+                { "key": "type_medicament", "value": "GENERIQUE" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Pathologies — Recherche",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/pathologies?code=M54&page=1&limit=10",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "pathologies"],
+              "query": [
+                { "key": "code", "value": "M54" },
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "10" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Pathologies — Détails",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/pathologies/M54/details",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "pathologies", "M54", "details"]
+            }
+          }
+        },
+        {
+          "name": "Pathologies — Tous (bulk)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/pathologies/all?prefixes=A,B,C",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "pathologies", "all"],
+              "query": [{ "key": "prefixes", "value": "A,B,C" }]
+            }
+          }
+        },
+        {
+          "name": "Bénéficiaires — Recherche",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/beneficiaires?code=123456&page=1&limit=10",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "beneficiaires"],
+              "query": [
+                { "key": "code", "value": "123456" },
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "10" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Bénéficiaires — Détails",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/beneficiaires/123456/details",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "beneficiaires", "123456", "details"]
+            }
+          }
+        },
+        {
+          "name": "Prestataires conventionnés (INAM)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/prestataires?region=&type_prestataire=&q=&page=1&limit=20",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "prestataires"],
+              "query": [
+                { "key": "region", "value": "", "description": "Filtre par région" },
+                { "key": "type_prestataire", "value": "", "description": "Filtre par type" },
+                { "key": "q", "value": "", "description": "Recherche globale" },
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "20" }
+              ]
+            },
+            "description": "Scrape live depuis www.inam.tg/liste-prestataires-conventionnes/"
+          }
+        },
+        {
+          "name": "Recherche cross-module",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v1/search?q=consultation&modules=actes,medicaments",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "search"],
+              "query": [
+                { "key": "q", "value": "consultation" },
+                { "key": "modules", "value": "actes,medicaments", "description": "Modules à chercher (défaut: tous)" }
+              ]
+            },
+            "description": "Recherche simultanée dans plusieurs modules PrestaPlus."
+          }
+        },
+        {
+          "name": "Vider le cache",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/api/v1/cache/clear",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v1", "cache", "clear"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "🏥 v2/db — Référentiel CNSS (PostgreSQL)",
+      "description": "Données stockées par le consumer. Rapide, paginé, filtrable. Régime salarié CNSS.",
+      "item": [
+        {
+          "name": "Stats globales",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v2/db/stats",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v2", "db", "stats"]
+            },
+            "description": "Statistiques globales : nombre d'actes, produits, séjours, prestataires, tarifs, état du consumer."
+          }
+        },
+        {
+          "name": "Recherche globale DB",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v2/db/search?q=consultation&limit=10",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v2", "db", "search"],
+              "query": [
+                { "key": "q", "value": "consultation" },
+                { "key": "limit", "value": "10" }
+              ]
+            },
+            "description": "Recherche cross-module dans les données stockées (actes, produits, prestataires)."
+          }
+        },
+        {
+          "name": "Types prestataire (global)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v2/db/types-prestataire",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v2", "db", "types-prestataire"]
+            },
+            "description": "Union des types de prestataire (tarifs + séjours)."
+          }
+        },
+        {
+          "name": "Actes CNSS",
+          "item": [
+            {
+              "name": "Liste des actes",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/actes?page=1&page_size=20&search=&chapitre=&statut=&type_prestataire=",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "actes"],
+                  "query": [
+                    { "key": "page", "value": "1" },
+                    { "key": "page_size", "value": "20" },
+                    { "key": "search", "value": "", "description": "Recherche code ou libellé" },
+                    { "key": "chapitre", "value": "", "description": "Filtre exact par chapitre" },
+                    { "key": "statut", "value": "", "description": "Filtre exact par statut" },
+                    { "key": "type_prestataire", "value": "", "description": "Filtre par type prestataire" }
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Acte par code",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/actes/A001",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "actes", "A001"]
+                },
+                "description": "Détails d'un acte avec historique complet des tarifs."
+              }
+            },
+            {
+              "name": "Chapitres",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/actes/chapitres",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "actes", "chapitres"]
+                }
+              }
+            },
+            {
+              "name": "Statuts",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/actes/statuts",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "actes", "statuts"]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Produits pharmaceutiques CNSS",
+          "item": [
+            {
+              "name": "Liste des produits",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/produits?page=1&page_size=20&search=&type_medicament=&forme=&statut=&groupe_therapeutique=",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "produits"],
+                  "query": [
+                    { "key": "page", "value": "1" },
+                    { "key": "page_size", "value": "20" },
+                    { "key": "search", "value": "", "description": "Recherche code, nom commercial ou DCI" },
+                    { "key": "type_medicament", "value": "", "description": "Filtre par type" },
+                    { "key": "forme", "value": "", "description": "Filtre par forme pharmaceutique" },
+                    { "key": "statut", "value": "", "description": "Filtre par statut" },
+                    { "key": "groupe_therapeutique", "value": "", "description": "Filtre par groupe" }
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Produit par code",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/produits/MED001",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "produits", "MED001"]
+                },
+                "description": "Détails d'un produit avec historique des tarifs."
+              }
+            },
+            {
+              "name": "Types médicament",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/produits/types",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "produits", "types"]
+                }
+              }
+            },
+            {
+              "name": "Formes pharmaceutiques",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/produits/formes",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "produits", "formes"]
+                }
+              }
+            },
+            {
+              "name": "Statuts",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/produits/statuts",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "produits", "statuts"]
+                }
+              }
+            },
+            {
+              "name": "Groupes thérapeutiques",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/produits/groupes-therapeutiques",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "produits", "groupes-therapeutiques"]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Séjours hospitaliers CNSS",
+          "item": [
+            {
+              "name": "Liste des séjours",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/sejours?page=1&page_size=20&type_prestataire=&salle=&duree=&search=",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "sejours"],
+                  "query": [
+                    { "key": "page", "value": "1" },
+                    { "key": "page_size", "value": "20" },
+                    { "key": "type_prestataire", "value": "" },
+                    { "key": "salle", "value": "" },
+                    { "key": "duree", "value": "" },
+                    { "key": "search", "value": "" }
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Types prestataire (séjours)",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/sejours/types-prestataire",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "sejours", "types-prestataire"]
+                }
+              }
+            },
+            {
+              "name": "Salles d'hospitalisation",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/sejours/salles",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "sejours", "salles"]
+                }
+              }
+            },
+            {
+              "name": "Durées de séjour",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/sejours/durees",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "sejours", "durees"]
+                }
+              }
+            },
+            {
+              "name": "Simulation de séjour CNSS",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/simulation/sejour?type_prestataire=CHU&salle=1ère catégorie&duree_sejour=15&prix_journalier=",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "simulation", "sejour"],
+                  "query": [
+                    { "key": "type_prestataire", "value": "CHU", "description": "Type de prestataire (requis)" },
+                    { "key": "salle", "value": "1ère catégorie", "description": "Salle d'hospitalisation (requis)" },
+                    { "key": "duree_sejour", "value": "15", "description": "Nombre de jours (1-365, requis)" },
+                    { "key": "prix_journalier", "value": "", "description": "Prix facturé/jour (optionnel)" }
+                  ]
+                },
+                "description": "Simule le coût d'un séjour hospitalier jour par jour avec calcul par tranches tarifaires. Retourne total_sejour, total_pbr, total_remboursable, part_patient, tranches, detail_jours."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Prestataires conventionnés CNSS",
+          "item": [
+            {
+              "name": "Liste des prestataires",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/prestataires?page=1&page_size=20&search=&region=&type_prestataire=&statut=",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "prestataires"],
+                  "query": [
+                    { "key": "page", "value": "1" },
+                    { "key": "page_size", "value": "20" },
+                    { "key": "search", "value": "", "description": "Recherche code ou nom" },
+                    { "key": "region", "value": "" },
+                    { "key": "type_prestataire", "value": "" },
+                    { "key": "statut", "value": "" }
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Prestataire par code",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/prestataires/PRE001",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "prestataires", "PRE001"]
+                }
+              }
+            },
+            {
+              "name": "Régions",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/prestataires/regions",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "prestataires", "regions"]
+                }
+              }
+            },
+            {
+              "name": "Types prestataire",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/prestataires/types",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "prestataires", "types"]
+                }
+              }
+            },
+            {
+              "name": "Statuts",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/prestataires/statuts",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "prestataires", "statuts"]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Prescripteurs CNSS",
+          "item": [
+            {
+              "name": "Liste des prescripteurs",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/prescripteurs?page=1&page_size=20&search=&specialite=&corps=&statut=",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "prescripteurs"],
+                  "query": [
+                    { "key": "page", "value": "1" },
+                    { "key": "page_size", "value": "20" },
+                    { "key": "search", "value": "", "description": "Recherche par code, nom, prénom ou spécialité" },
+                    { "key": "specialite", "value": "", "description": "Filtre exact par spécialité" },
+                    { "key": "corps", "value": "", "description": "Filtre exact par corps" },
+                    { "key": "statut", "value": "", "description": "Filtre par statut (0 ou 1)" }
+                  ]
+                },
+                "description": "Liste paginée des prescripteurs (médecins) avec filtres multiples. Retourne code, nom, prénom, spécialité, corps, téléphone, email, adresse, statut."
+              }
+            },
+            {
+              "name": "Prescripteur par code",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/prescripteurs/PRE001",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "prescripteurs", "PRE001"]
+                },
+                "description": "Détails d'un prescripteur par son code."
+              }
+            },
+            {
+              "name": "Spécialités",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/prescripteurs/specialites",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "prescripteurs", "specialites"]
+                },
+                "description": "Liste des spécialités distinctes des prescripteurs."
+              }
+            },
+            {
+              "name": "Corps",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/prescripteurs/corps",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "prescripteurs", "corps"]
+                },
+                "description": "Liste des corps distincts des prescripteurs."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Tarifs — Historique",
+          "item": [
+            {
+              "name": "Historique tarifs acte",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/tarifs/history/acte/A001",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "tarifs", "history", "acte", "A001"]
+                },
+                "description": "Historique complet des tarifs (actifs + clôturés) pour un acte."
+              }
+            },
+            {
+              "name": "Historique tarifs médicament",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/db/tarifs/history/medicament/MED001",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "db", "tarifs", "history", "medicament", "MED001"]
+                },
+                "description": "Historique complet des tarifs pour un médicament."
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "📋 v2/tns — Référentiel TNS",
+      "description": "API complète du référentiel Travailleurs Non Salariés (TNS). Actes, produits, hospitalisation, simulation, recherche.",
+      "item": [
+        {
+          "name": "Stats TNS",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/api/v2/tns/stats",
+              "host": ["{{base_url}}"],
+              "path": ["api", "v2", "tns", "stats"]
+            },
+            "description": "Statistiques du référentiel TNS : nombre de catégories, actes, produits, groupes, historique prix, actes par type."
+          }
+        },
+        {
+          "name": "Catégories",
+          "item": [
+            {
+              "name": "Liste des catégories",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/categories?type=&parent_id=",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "categories"],
+                  "query": [
+                    { "key": "type", "value": "", "description": "Filtre par type : HOSPITALISATION, LABO, IMAGERIE, CONSULTATION, NON_IONISANT" },
+                    { "key": "parent_id", "value": "", "description": "Filtre par catégorie parente (ID)" }
+                  ]
+                },
+                "description": "Liste plate des catégories TNS, filtrable par type et parent."
+              }
+            },
+            {
+              "name": "Arbre des catégories",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/categories/tree?type=",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "categories", "tree"],
+                  "query": [
+                    { "key": "type", "value": "", "description": "Filtre par type (optionnel)" }
+                  ]
+                },
+                "description": "Arbre hiérarchique des catégories avec actes_count et children."
+              }
+            },
+            {
+              "name": "Catégories — type LABO",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/categories/tree?type=LABO",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "categories", "tree"],
+                  "query": [{ "key": "type", "value": "LABO" }]
+                },
+                "description": "Arbre des catégories de type LABO uniquement."
+              }
+            },
+            {
+              "name": "Catégories — type HOSPITALISATION",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/categories/tree?type=HOSPITALISATION",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "categories", "tree"],
+                  "query": [{ "key": "type", "value": "HOSPITALISATION" }]
+                }
+              }
+            },
+            {
+              "name": "Catégories — type IMAGERIE",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/categories/tree?type=IMAGERIE",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "categories", "tree"],
+                  "query": [{ "key": "type", "value": "IMAGERIE" }]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "name": "Groupes",
+          "item": [
+            {
+              "name": "Types de source (source_type)",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/groupes/source-types",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "groupes", "source-types"]
+                },
+                "description": "Liste des source_type distincts : LABO, NON_IONISANT, IONISANT, CONSULTATION, etc."
+              }
+            },
+            {
+              "name": "Arbre des groupes (tous)",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/groupes/tree",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "groupes", "tree"]
+                },
+                "description": "Arbre hiérarchique complet de tous les groupes avec children et actes_count."
+              }
+            },
+            {
+              "name": "Arbre des groupes — par source_type",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/groupes/tree?source_type=LABO&include_hidden=false",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "groupes", "tree"],
+                  "query": [
+                    { "key": "source_type", "value": "LABO", "description": "Filtre par type de source" },
+                    { "key": "include_hidden", "value": "false", "description": "Inclure les groupes masqués" }
+                  ]
+                },
+                "description": "Arbre des groupes filtrés par source_type."
+              }
+            },
+            {
+              "name": "Détail d'un groupe",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/groupes/1",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "groupes", "1"]
+                },
+                "description": "Détails d'un groupe avec children et breadcrumb de navigation."
+              }
+            },
+            {
+              "name": "Actes d'un groupe",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/groupes/1/actes?page=1&page_size=20&include_children=true",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "groupes", "1", "actes"],
+                  "query": [
+                    { "key": "page", "value": "1" },
+                    { "key": "page_size", "value": "20" },
+                    { "key": "include_children", "value": "true", "description": "Inclure les actes des sous-groupes" }
+                  ]
+                },
+                "description": "Liste paginée des actes appartenant à un groupe (et ses sous-groupes si include_children=true)."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Actes TNS",
+          "item": [
+            {
+              "name": "Liste des actes",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/actes?page=1&page_size=20&search=&category_id=&type_prestataire=&code=&groupe_id=&exclude_hospitalisation=false&view_mode=code&actif=true",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "actes"],
+                  "query": [
+                    { "key": "page", "value": "1" },
+                    { "key": "page_size", "value": "20" },
+                    { "key": "search", "value": "", "description": "Recherche par code ou libellé" },
+                    { "key": "category_id", "value": "", "description": "Filtre par catégorie (inclut les sous-catégories)" },
+                    { "key": "type_prestataire", "value": "", "description": "Filtre par type de prestataire" },
+                    { "key": "code", "value": "", "description": "Filtre par code (partiel)" },
+                    { "key": "groupe_id", "value": "", "description": "Filtre par groupe (inclut sous-groupes)" },
+                    { "key": "exclude_hospitalisation", "value": "false", "description": "Exclure les actes d'hospitalisation" },
+                    { "key": "view_mode", "value": "code", "description": "code = sans headers | sections = avec section headers" },
+                    { "key": "actif", "value": "true", "description": "Filtrer les actes actifs uniquement" }
+                  ]
+                },
+                "description": "Liste paginée des actes TNS avec filtres multiples. Chaque acte inclut tarifs_prestataire, category_nom."
+              }
+            },
+            {
+              "name": "Liste des actes — vue sections",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/actes?page=1&page_size=20&view_mode=sections&groupe_id=1",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "actes"],
+                  "query": [
+                    { "key": "page", "value": "1" },
+                    { "key": "page_size", "value": "20" },
+                    { "key": "view_mode", "value": "sections" },
+                    { "key": "groupe_id", "value": "1" }
+                  ]
+                },
+                "description": "Vue avec section headers (TITRE, CHAPITRE) pour un affichage groupé."
+              }
+            },
+            {
+              "name": "Types de prestataires (actes)",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/actes/types-prestataires",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "actes", "types-prestataires"]
+                },
+                "description": "Liste des types de prestataires distincts ayant des tarifs TNS."
+              }
+            },
+            {
+              "name": "Détail d'un acte",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/actes/1",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "actes", "1"]
+                },
+                "description": "Détails complets d'un acte : tarifs, groupes, hospitalisation details, conditions."
+              }
+            },
+            {
+              "name": "Prix d'un acte (à une date)",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/actes/1/prix?type_prestataire=&date=",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "actes", "1", "prix"],
+                  "query": [
+                    { "key": "type_prestataire", "value": "", "description": "Type de prestataire (optionnel)" },
+                    { "key": "date", "value": "", "description": "Date ISO (YYYY-MM-DD), défaut: aujourd'hui" }
+                  ]
+                },
+                "description": "Prix en vigueur à une date donnée. Utilise l'historique des prix, sinon le tarif actuel."
+              }
+            },
+            {
+              "name": "Historique des prix d'un acte",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/actes/1/historique-prix?type_prestataire=",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "actes", "1", "historique-prix"],
+                  "query": [
+                    { "key": "type_prestataire", "value": "", "description": "Filtre par type de prestataire (optionnel)" }
+                  ]
+                },
+                "description": "Historique complet des changements de prix, groupé par type_prestataire."
+              }
+            },
+            {
+              "name": "Évolution des prix d'un acte",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/actes/1/evolution-prix?type_prestataire=",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "actes", "1", "evolution-prix"],
+                  "query": [
+                    { "key": "type_prestataire", "value": "", "description": "Filtre par type de prestataire (optionnel)" }
+                  ]
+                },
+                "description": "Évolution chronologique (asc) pour graphique : [{date, base_remboursement, taux}]."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Produits TNS",
+          "item": [
+            {
+              "name": "Liste des produits",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/produits?page=1&page_size=20&search=&classe=&forme=&type_produit=&code=&actif=true",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "produits"],
+                  "query": [
+                    { "key": "page", "value": "1" },
+                    { "key": "page_size", "value": "20" },
+                    { "key": "search", "value": "", "description": "Recherche nom, DCI ou code" },
+                    { "key": "classe", "value": "", "description": "Filtre par classe pharmacothérapeutique" },
+                    { "key": "forme", "value": "", "description": "Filtre par forme (comprimé, sirop, etc.)" },
+                    { "key": "type_produit", "value": "", "description": "GENERIQUE ou SPECIALITE" },
+                    { "key": "code", "value": "", "description": "Filtre par code (partiel)" },
+                    { "key": "actif", "value": "true" }
+                  ]
+                },
+                "description": "Liste paginée des produits de santé TNS avec prix_public, base_remboursement, taux_remboursement."
+              }
+            },
+            {
+              "name": "Classes pharmacothérapeutiques",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/produits/classes",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "produits", "classes"]
+                },
+                "description": "Liste des classes pharmacothérapeutiques distinctes."
+              }
+            },
+            {
+              "name": "Formes pharmaceutiques",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/produits/formes",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "produits", "formes"]
+                },
+                "description": "Liste des formes pharmaceutiques distinctes."
+              }
+            },
+            {
+              "name": "Détail d'un produit",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/produits/1",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "produits", "1"]
+                },
+                "description": "Détails complets d'un produit : nom, DCI, forme, dosage, prix, taux, statut."
+              }
+            },
+            {
+              "name": "Prix d'un produit (à une date)",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/produits/1/prix?date=",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "produits", "1", "prix"],
+                  "query": [
+                    { "key": "date", "value": "", "description": "Date ISO (YYYY-MM-DD), défaut: aujourd'hui" }
+                  ]
+                },
+                "description": "Prix en vigueur à une date donnée (historique ou actuel)."
+              }
+            },
+            {
+              "name": "Historique des prix d'un produit",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/produits/1/historique-prix",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "produits", "1", "historique-prix"]
+                },
+                "description": "Historique complet des changements de prix d'un produit."
+              }
+            },
+            {
+              "name": "Évolution des prix d'un produit",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/produits/1/evolution-prix",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "produits", "1", "evolution-prix"]
+                },
+                "description": "Évolution chronologique (asc) pour graphique : [{date, prix_public, base_remboursement, taux}]."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Hospitalisation TNS",
+          "item": [
+            {
+              "name": "Options (types prestataire, commodités, lits)",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/hospitalisation/options",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "hospitalisation", "options"]
+                },
+                "description": "Options de simulation : types_prestataires, commodites (ac, fan, common, observation, reanimation) avec bed_options."
+              }
+            },
+            {
+              "name": "Simuler séjour hospitalier TNS",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/hospitalisation/tarifs?type_prestataire=CHU&type_commodite=ac&nombre_lits=1&duree_sejour=10&prix_journalier_prestataire=&date=",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "hospitalisation", "tarifs"],
+                  "query": [
+                    { "key": "type_prestataire", "value": "CHU", "description": "Type d'établissement (requis)" },
+                    { "key": "type_commodite", "value": "ac", "description": "Type de chambre : ac, fan, common, observation, reanimation (requis)" },
+                    { "key": "nombre_lits", "value": "1", "description": "Nombre de lits (défaut: 1)" },
+                    { "key": "duree_sejour", "value": "10", "description": "Durée en jours (défaut: 1)" },
+                    { "key": "prix_journalier_prestataire", "value": "", "description": "Prix journalier facturé (optionnel, sinon PBR)" },
+                    { "key": "date", "value": "", "description": "Date de calcul ISO (optionnel, défaut: aujourd'hui)" }
+                  ]
+                },
+                "description": "Simulation de séjour hospitalier TNS jour par jour. Retourne : tranches, detail_jours, total_sejour, total_pbr, total_remboursable, part_patient, taux_moyen."
+              }
+            },
+            {
+              "name": "Grille tarifaire (liste des tarifs)",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/hospitalisation/liste?page=1&page_size=100&type_prestataire=&type_commodite=",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "hospitalisation", "liste"],
+                  "query": [
+                    { "key": "page", "value": "1" },
+                    { "key": "page_size", "value": "100" },
+                    { "key": "type_prestataire", "value": "", "description": "Filtre par type de prestataire" },
+                    { "key": "type_commodite", "value": "", "description": "Filtre par type de chambre" }
+                  ]
+                },
+                "description": "Liste complète des tarifs d'hospitalisation TNS (par commodité, prestataire, période)."
+              }
+            },
+            {
+              "name": "Options simulation acte médical",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/hospitalisation/actes/options",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "hospitalisation", "actes", "options"]
+                },
+                "description": "Options disponibles pour la simulation d'un acte médical TNS."
+              }
+            },
+            {
+              "name": "Simuler un acte médical TNS",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/hospitalisation/actes/simuler?acte_id=1&type_prestataire=CHU&quantite=1&prix_prestataire=&date=",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "hospitalisation", "actes", "simuler"],
+                  "query": [
+                    { "key": "acte_id", "value": "1", "description": "ID de l'acte à simuler (requis)" },
+                    { "key": "type_prestataire", "value": "CHU", "description": "Type de prestataire" },
+                    { "key": "quantite", "value": "1", "description": "Nombre d'actes (défaut: 1)" },
+                    { "key": "prix_prestataire", "value": "", "description": "Prix pratiqué par le prestataire (optionnel)" },
+                    { "key": "date", "value": "", "description": "Date de calcul ISO (optionnel)" }
+                  ]
+                },
+                "description": "Simule la prise en charge d'un acte médical TNS. Retourne : prix_total_prestataire, base_remboursement_totale, taux_prise_en_charge, montant_rembourse, part_patient, depassement."
+              }
+            },
+            {
+              "name": "Simuler plusieurs actes (multi)",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Content-Type", "value": "application/json" }],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"actes\": [\n    { \"acte_id\": 1, \"type_prestataire\": \"CHU\", \"quantite\": 1 },\n    { \"acte_id\": 2, \"type_prestataire\": \"CHU\", \"quantite\": 2, \"prix_prestataire\": 15000 }\n  ],\n  \"date\": \"\"\n}"
+                },
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/hospitalisation/actes/simuler-multi",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "hospitalisation", "actes", "simuler-multi"]
+                },
+                "description": "Simulation groupée de plusieurs actes médicaux TNS en une seule requête. Retourne un tableau de résultats + totaux."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Recherche TNS",
+          "item": [
+            {
+              "name": "Recherche globale TNS",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/search?q=consultation&page=1&page_size=20&type=all",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "search"],
+                  "query": [
+                    { "key": "q", "value": "consultation", "description": "Terme de recherche (requis)" },
+                    { "key": "page", "value": "1" },
+                    { "key": "page_size", "value": "20" },
+                    { "key": "type", "value": "all", "description": "all | actes | produits" }
+                  ]
+                },
+                "description": "Recherche cross-module dans le référentiel TNS. Retourne {actes, produits, total_actes, total_produits}."
+              }
+            },
+            {
+              "name": "Recherche TNS — actes uniquement",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/search?q=radio&type=actes&page_size=10",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "search"],
+                  "query": [
+                    { "key": "q", "value": "radio" },
+                    { "key": "type", "value": "actes" },
+                    { "key": "page_size", "value": "10" }
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Recherche TNS — produits uniquement",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/search?q=paracetamol&type=produits&page_size=10",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "search"],
+                  "query": [
+                    { "key": "q", "value": "paracetamol" },
+                    { "key": "type", "value": "produits" },
+                    { "key": "page_size", "value": "10" }
+                  ]
+                }
+              }
+            },
+            {
+              "name": "Suggestions de recherche TNS",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/search/suggestions?q=cons&limit=10",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "search", "suggestions"],
+                  "query": [
+                    { "key": "q", "value": "cons", "description": "Début du terme de recherche" },
+                    { "key": "limit", "value": "10", "description": "Nombre max de suggestions (défaut: 10, max: 20)" }
+                  ]
+                },
+                "description": "Autocomplete : retourne les suggestions (codes, libellés, noms) correspondant au terme."
+              }
+            }
+          ]
+        },
+        {
+          "name": "Import TNS (admin)",
+          "item": [
+            {
+              "name": "Statut des imports",
+              "request": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/import/status",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "import", "status"]
+                },
+                "description": "Statistiques et état des fichiers d'import TNS."
+              }
+            },
+            {
+              "name": "Importer tout",
+              "request": {
+                "method": "POST",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/import/all",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "import", "all"]
+                },
+                "description": "Lance l'import complet de tous les fichiers par défaut."
+              }
+            },
+            {
+              "name": "Import — Actes hospitalisation",
+              "request": {
+                "method": "POST",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/import/actes-hospitalisation",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "import", "actes-hospitalisation"]
+                }
+              }
+            },
+            {
+              "name": "Import — Actes labo/imagerie",
+              "request": {
+                "method": "POST",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/import/actes-labo-imagerie",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "import", "actes-labo-imagerie"]
+                }
+              }
+            },
+            {
+              "name": "Import — Actes non ionisants",
+              "request": {
+                "method": "POST",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/import/actes-non-ionisants",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "import", "actes-non-ionisants"]
+                }
+              }
+            },
+            {
+              "name": "Import — Produits de santé",
+              "request": {
+                "method": "POST",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/import/produits-sante",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "import", "produits-sante"]
+                }
+              }
+            },
+            {
+              "name": "Import — Actes spécifiques (O₂/Réa)",
+              "request": {
+                "method": "POST",
+                "url": {
+                  "raw": "{{base_url}}/api/v2/tns/import/actes-specifiques",
+                  "host": ["{{base_url}}"],
+                  "path": ["api", "v2", "tns", "import", "actes-specifiques"]
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
