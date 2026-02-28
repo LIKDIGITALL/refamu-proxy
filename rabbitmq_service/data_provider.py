@@ -1,0 +1,1054 @@
+"""
+RefAMU Data Provider
+=====================
+Bridges the async RabbitMQ consumer with synchronous Flask-SQLAlchemy queries.
+Each query runs in a ThreadPoolExecutor wrapped in a Flask app context.
+
+Reuses the existing _to_dict helpers from db_api.py and tns/api.py.
+"""
+
+import asyncio
+import logging
+import os
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from typing import Any, Dict, Optional
+
+# Add parent directory to sys.path so we can import from the main app
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+logger = logging.getLogger(__name__)
+
+
+class DataProvider:
+    """Runs synchronous SQLAlchemy queries from async code via thread pool."""
+
+    def __init__(self, database_url: str, pool_size: int = 4):
+        self._database_url = database_url
+        self._app = None
+        self._executor = ThreadPoolExecutor(
+            max_workers=pool_size,
+            thread_name_prefix="db-query",
+        )
+
+    def initialize(self):
+        """Create a minimal Flask app for SQLAlchemy context. Call once."""
+        os.environ["DATABASE_URL"] = self._database_url
+        from app import create_app
+
+        self._app = create_app()
+        logger.info("DataProvider: Flask app context initialized")
+
+    def shutdown(self):
+        """Shutdown the thread pool."""
+        self._executor.shutdown(wait=False)
+
+    async def execute(self, func, *args, **kwargs) -> Any:
+        """Run a synchronous DB function in the thread pool with app context."""
+        loop = asyncio.get_event_loop()
+
+        def _run():
+            with self._app.app_context():
+                return func(*args, **kwargs)
+
+        return await loop.run_in_executor(self._executor, _run)
+
+    # ===================================================================
+    # CNSS Referential (db_api.py mirrors)
+    # ===================================================================
+
+    async def get_acte(self, params: dict) -> Optional[dict]:
+        return await self.execute(self._get_acte, params)
+
+    async def list_actes(self, params: dict) -> dict:
+        return await self.execute(self._list_actes, params)
+
+    async def export_actes(self, params: dict) -> dict:
+        return await self.execute(self._export_actes, params)
+
+    async def actes_chapitres(self) -> list:
+        return await self.execute(self._actes_chapitres)
+
+    async def actes_statuts(self) -> list:
+        return await self.execute(self._actes_statuts)
+
+    async def get_produit(self, params: dict) -> Optional[dict]:
+        return await self.execute(self._get_produit, params)
+
+    async def list_produits(self, params: dict) -> dict:
+        return await self.execute(self._list_produits, params)
+
+    async def export_produits(self, params: dict) -> dict:
+        return await self.execute(self._export_produits, params)
+
+    async def produits_types(self) -> list:
+        return await self.execute(self._produits_types)
+
+    async def produits_formes(self) -> list:
+        return await self.execute(self._produits_formes)
+
+    async def produits_statuts(self) -> list:
+        return await self.execute(self._produits_statuts)
+
+    async def produits_groupes(self) -> list:
+        return await self.execute(self._produits_groupes)
+
+    async def list_sejours(self, params: dict) -> dict:
+        return await self.execute(self._list_sejours, params)
+
+    async def export_sejours(self, params: dict) -> dict:
+        return await self.execute(self._export_sejours, params)
+
+    async def sejours_types(self) -> list:
+        return await self.execute(self._sejours_types)
+
+    async def sejours_salles(self) -> list:
+        return await self.execute(self._sejours_salles)
+
+    async def sejours_durees(self) -> list:
+        return await self.execute(self._sejours_durees)
+
+    async def get_prestataire(self, params: dict) -> Optional[dict]:
+        return await self.execute(self._get_prestataire, params)
+
+    async def list_prestataires(self, params: dict) -> dict:
+        return await self.execute(self._list_prestataires, params)
+
+    async def export_prestataires(self, params: dict) -> dict:
+        return await self.execute(self._export_prestataires, params)
+
+    async def prestataires_regions(self) -> list:
+        return await self.execute(self._prestataires_regions)
+
+    async def prestataires_types(self) -> list:
+        return await self.execute(self._prestataires_types)
+
+    async def prestataires_statuts(self) -> list:
+        return await self.execute(self._prestataires_statuts)
+
+    async def get_prescripteur(self, params: dict) -> Optional[dict]:
+        return await self.execute(self._get_prescripteur, params)
+
+    async def list_prescripteurs(self, params: dict) -> dict:
+        return await self.execute(self._list_prescripteurs, params)
+
+    async def export_prescripteurs(self, params: dict) -> dict:
+        return await self.execute(self._export_prescripteurs, params)
+
+    async def prescripteurs_specialites(self) -> list:
+        return await self.execute(self._prescripteurs_specialites)
+
+    async def prescripteurs_corps(self) -> list:
+        return await self.execute(self._prescripteurs_corps)
+
+    async def types_prestataire_global(self) -> list:
+        return await self.execute(self._types_prestataire_global)
+
+    async def tarif_history(self, params: dict) -> dict:
+        return await self.execute(self._tarif_history, params)
+
+    async def stats(self) -> dict:
+        return await self.execute(self._stats)
+
+    async def search(self, params: dict) -> dict:
+        return await self.execute(self._search, params)
+
+    async def simulation_sejour(self, params: dict) -> dict:
+        return await self.execute(self._simulation_sejour, params)
+
+    # ===================================================================
+    # TNS Referential (tns/api.py mirrors)
+    # ===================================================================
+
+    async def tns_list_actes(self, params: dict) -> dict:
+        return await self.execute(self._tns_list_actes, params)
+
+    async def tns_list_produits(self, params: dict) -> dict:
+        return await self.execute(self._tns_list_produits, params)
+
+    async def tns_search(self, params: dict) -> dict:
+        return await self.execute(self._tns_search, params)
+
+    # ===================================================================
+    # Synchronous implementations — run inside Flask app context
+    # ===================================================================
+
+    @staticmethod
+    def _get_acte(params):
+        from db_api import _acte_to_dict, _tarif_to_dict
+        from models import ActeMedical, Tarif
+
+        code = (params.get("code") or "").strip()
+        a = ActeMedical.query.filter_by(
+            code=code, publish_status="published"
+        ).first()
+        if not a:
+            return None
+        d = _acte_to_dict(a, include_tarifs=False)
+        all_tarifs = Tarif.query.filter_by(
+            entity_type="acte", entity_code=a.code
+        ).order_by(Tarif.date_debut.desc()).all()
+        d["tarifs"] = [_tarif_to_dict(t) for t in all_tarifs]
+        return d
+
+    @staticmethod
+    def _list_actes(params):
+        from db_api import _acte_to_dict, _tarif_to_dict
+        from models import ActeMedical, Tarif
+        from extensions import db
+        from sqlalchemy import or_
+
+        page = max(1, int(params.get("page", 1)))
+        page_size = min(100, max(1, int(params.get("page_size", 20))))
+        search = (params.get("search") or "").strip()
+        chapitre = (params.get("chapitre") or "").strip()
+        statut = (params.get("statut") or "").strip()
+        type_prestataire = (params.get("type_prestataire") or "").strip()
+
+        q = ActeMedical.query.filter(ActeMedical.publish_status == "published")
+        if search:
+            q = q.filter(or_(
+                ActeMedical.code.ilike(f"%{search}%"),
+                ActeMedical.libelle.ilike(f"%{search}%"),
+            ))
+        if chapitre:
+            q = q.filter(ActeMedical.chapitre == chapitre)
+        if statut:
+            q = q.filter(ActeMedical.statut == statut)
+        if type_prestataire:
+            q = q.filter(ActeMedical.code.in_(
+                db.session.query(Tarif.entity_code).filter(
+                    Tarif.entity_type == "acte",
+                    Tarif.type_prestataire == type_prestataire,
+                    Tarif.date_fin.is_(None),
+                )
+            ))
+
+        q = q.order_by(ActeMedical.code)
+        total = q.count()
+        items = q.offset((page - 1) * page_size).limit(page_size).all()
+
+        def acte_dict(a):
+            d = _acte_to_dict(a, include_tarifs=not type_prestataire)
+            if type_prestataire:
+                tarifs = Tarif.query.filter_by(
+                    entity_type="acte", entity_code=a.code,
+                    type_prestataire=type_prestataire, date_fin=None
+                ).all()
+                d["tarifs"] = [_tarif_to_dict(t) for t in tarifs]
+            return d
+
+        return {
+            "items": [acte_dict(a) for a in items],
+            "total": total, "page": page, "page_size": page_size,
+            "total_pages": max(1, (total + page_size - 1) // page_size),
+        }
+
+    @staticmethod
+    def _export_actes(params):
+        from db_api import _acte_to_dict
+        from models import ActeMedical
+
+        page = max(1, int(params.get("page", 1)))
+        page_size = min(5000, max(1, int(params.get("page_size", 1000))))
+        q = ActeMedical.query.filter_by(publish_status="published").order_by(ActeMedical.code)
+        total = q.count()
+        items = q.offset((page - 1) * page_size).limit(page_size).all()
+        return {
+            "items": [_acte_to_dict(a, include_tarifs=True) for a in items],
+            "total": total, "page": page, "page_size": page_size,
+            "total_pages": max(1, (total + page_size - 1) // page_size),
+        }
+
+    @staticmethod
+    def _actes_chapitres():
+        from models import ActeMedical
+        from extensions import db
+
+        rows = db.session.query(ActeMedical.chapitre).filter(
+            ActeMedical.chapitre.isnot(None), ActeMedical.chapitre != "",
+            ActeMedical.publish_status == "published",
+        ).distinct().order_by(ActeMedical.chapitre).all()
+        return [r[0] for r in rows]
+
+    @staticmethod
+    def _actes_statuts():
+        from models import ActeMedical
+        from extensions import db
+
+        rows = db.session.query(ActeMedical.statut).filter(
+            ActeMedical.statut.isnot(None), ActeMedical.statut != "",
+            ActeMedical.publish_status == "published",
+        ).distinct().order_by(ActeMedical.statut).all()
+        return [r[0] for r in rows]
+
+    # ---- Produits ----
+
+    @staticmethod
+    def _get_produit(params):
+        from db_api import _produit_to_dict, _tarif_to_dict
+        from models import ProduitPharmaceutique, Tarif
+
+        code = (params.get("code") or "").strip()
+        p = ProduitPharmaceutique.query.filter_by(
+            code=code, publish_status="published"
+        ).first()
+        if not p:
+            return None
+        d = _produit_to_dict(p, include_tarifs=False)
+        all_tarifs = Tarif.query.filter_by(
+            entity_type="medicament", entity_code=p.code
+        ).order_by(Tarif.date_debut.desc()).all()
+        d["tarifs"] = [_tarif_to_dict(t) for t in all_tarifs]
+        return d
+
+    @staticmethod
+    def _list_produits(params):
+        from db_api import _produit_to_dict
+        from models import ProduitPharmaceutique
+        from sqlalchemy import or_
+
+        page = max(1, int(params.get("page", 1)))
+        page_size = min(100, max(1, int(params.get("page_size", 20))))
+        search = (params.get("search") or "").strip()
+        type_medicament = (params.get("type_medicament") or "").strip()
+        forme = (params.get("forme") or "").strip()
+        statut = (params.get("statut") or "").strip()
+        groupe = (params.get("groupe_therapeutique") or "").strip()
+
+        q = ProduitPharmaceutique.query.filter(
+            ProduitPharmaceutique.publish_status == "published"
+        )
+        if search:
+            q = q.filter(or_(
+                ProduitPharmaceutique.code.ilike(f"%{search}%"),
+                ProduitPharmaceutique.nom_commercial.ilike(f"%{search}%"),
+                ProduitPharmaceutique.dci.ilike(f"%{search}%"),
+            ))
+        if type_medicament:
+            q = q.filter(ProduitPharmaceutique.type_medicament == type_medicament)
+        if forme:
+            q = q.filter(ProduitPharmaceutique.forme == forme)
+        if statut:
+            q = q.filter(ProduitPharmaceutique.statut == statut)
+        if groupe:
+            q = q.filter(ProduitPharmaceutique.groupe_therapeutique == groupe)
+
+        q = q.order_by(ProduitPharmaceutique.code)
+        total = q.count()
+        items = q.offset((page - 1) * page_size).limit(page_size).all()
+        return {
+            "items": [_produit_to_dict(p) for p in items],
+            "total": total, "page": page, "page_size": page_size,
+            "total_pages": max(1, (total + page_size - 1) // page_size),
+        }
+
+    @staticmethod
+    def _export_produits(params):
+        from db_api import _produit_to_dict
+        from models import ProduitPharmaceutique
+
+        page = max(1, int(params.get("page", 1)))
+        page_size = min(5000, max(1, int(params.get("page_size", 1000))))
+        q = ProduitPharmaceutique.query.filter_by(publish_status="published").order_by(
+            ProduitPharmaceutique.code
+        )
+        total = q.count()
+        items = q.offset((page - 1) * page_size).limit(page_size).all()
+        return {
+            "items": [_produit_to_dict(p, include_tarifs=True) for p in items],
+            "total": total, "page": page, "page_size": page_size,
+            "total_pages": max(1, (total + page_size - 1) // page_size),
+        }
+
+    @staticmethod
+    def _produits_types():
+        from models import ProduitPharmaceutique
+        from extensions import db
+        rows = db.session.query(ProduitPharmaceutique.type_medicament).filter(
+            ProduitPharmaceutique.type_medicament.isnot(None),
+            ProduitPharmaceutique.type_medicament != "",
+            ProduitPharmaceutique.publish_status == "published",
+        ).distinct().order_by(ProduitPharmaceutique.type_medicament).all()
+        return [r[0] for r in rows]
+
+    @staticmethod
+    def _produits_formes():
+        from models import ProduitPharmaceutique
+        from extensions import db
+        rows = db.session.query(ProduitPharmaceutique.forme).filter(
+            ProduitPharmaceutique.forme.isnot(None),
+            ProduitPharmaceutique.forme != "",
+            ProduitPharmaceutique.publish_status == "published",
+        ).distinct().order_by(ProduitPharmaceutique.forme).all()
+        return [r[0] for r in rows]
+
+    @staticmethod
+    def _produits_statuts():
+        from models import ProduitPharmaceutique
+        from extensions import db
+        rows = db.session.query(ProduitPharmaceutique.statut).filter(
+            ProduitPharmaceutique.statut.isnot(None),
+            ProduitPharmaceutique.statut != "",
+            ProduitPharmaceutique.publish_status == "published",
+        ).distinct().order_by(ProduitPharmaceutique.statut).all()
+        return [r[0] for r in rows]
+
+    @staticmethod
+    def _produits_groupes():
+        from models import ProduitPharmaceutique
+        from extensions import db
+        rows = db.session.query(ProduitPharmaceutique.groupe_therapeutique).filter(
+            ProduitPharmaceutique.groupe_therapeutique.isnot(None),
+            ProduitPharmaceutique.groupe_therapeutique != "",
+            ProduitPharmaceutique.publish_status == "published",
+        ).distinct().order_by(ProduitPharmaceutique.groupe_therapeutique).all()
+        return [r[0] for r in rows]
+
+    # ---- Séjours ----
+
+    @staticmethod
+    def _list_sejours(params):
+        from db_api import _sejour_to_dict
+        from models import SejourHospitalier
+        from sqlalchemy import or_
+
+        page = max(1, int(params.get("page", 1)))
+        page_size = min(100, max(1, int(params.get("page_size", 20))))
+        type_prestataire = (params.get("type_prestataire") or "").strip()
+        salle = (params.get("salle") or "").strip()
+        duree = (params.get("duree") or "").strip()
+        search = (params.get("search") or "").strip()
+
+        q = SejourHospitalier.query.filter(SejourHospitalier.publish_status == "published")
+        if type_prestataire:
+            q = q.filter(SejourHospitalier.type_prestataire == type_prestataire)
+        if salle:
+            q = q.filter(SejourHospitalier.salle_hospitalisation == salle)
+        if duree:
+            q = q.filter(SejourHospitalier.libelle_duree_sejour == duree)
+        if search:
+            q = q.filter(or_(
+                SejourHospitalier.type_prestataire.ilike(f"%{search}%"),
+                SejourHospitalier.salle_hospitalisation.ilike(f"%{search}%"),
+            ))
+
+        q = q.order_by(
+            SejourHospitalier.type_prestataire,
+            SejourHospitalier.salle_hospitalisation,
+            SejourHospitalier.jour_debut,
+        )
+        total = q.count()
+        items = q.offset((page - 1) * page_size).limit(page_size).all()
+        return {
+            "items": [_sejour_to_dict(s) for s in items],
+            "total": total, "page": page, "page_size": page_size,
+            "total_pages": max(1, (total + page_size - 1) // page_size),
+        }
+
+    @staticmethod
+    def _export_sejours(params):
+        from db_api import _sejour_to_dict
+        from models import SejourHospitalier
+
+        page = max(1, int(params.get("page", 1)))
+        page_size = min(5000, max(1, int(params.get("page_size", 1000))))
+        q = SejourHospitalier.query.filter_by(publish_status="published").order_by(
+            SejourHospitalier.type_prestataire,
+            SejourHospitalier.salle_hospitalisation,
+            SejourHospitalier.jour_debut,
+        )
+        total = q.count()
+        items = q.offset((page - 1) * page_size).limit(page_size).all()
+        return {
+            "items": [_sejour_to_dict(s) for s in items],
+            "total": total, "page": page, "page_size": page_size,
+            "total_pages": max(1, (total + page_size - 1) // page_size),
+        }
+
+    @staticmethod
+    def _sejours_types():
+        from models import SejourHospitalier
+        from extensions import db
+        rows = db.session.query(SejourHospitalier.type_prestataire).filter(
+            SejourHospitalier.publish_status == "published",
+        ).distinct().order_by(SejourHospitalier.type_prestataire).all()
+        return [r[0] for r in rows]
+
+    @staticmethod
+    def _sejours_salles():
+        from models import SejourHospitalier
+        from extensions import db
+        rows = db.session.query(SejourHospitalier.salle_hospitalisation).filter(
+            SejourHospitalier.publish_status == "published",
+        ).distinct().order_by(SejourHospitalier.salle_hospitalisation).all()
+        return [r[0] for r in rows]
+
+    @staticmethod
+    def _sejours_durees():
+        from models import SejourHospitalier
+        from extensions import db
+        from sqlalchemy import func
+        rows = db.session.query(
+            SejourHospitalier.libelle_duree_sejour,
+            func.min(SejourHospitalier.jour_debut).label("min_debut"),
+        ).filter(
+            SejourHospitalier.publish_status == "published",
+        ).group_by(
+            SejourHospitalier.libelle_duree_sejour
+        ).order_by("min_debut").all()
+        return [r[0] for r in rows]
+
+    # ---- Prestataires ----
+
+    @staticmethod
+    def _get_prestataire(params):
+        from db_api import _prestataire_to_dict
+        from models import Prestataire
+
+        code = (params.get("code") or "").strip()
+        p = Prestataire.query.filter_by(
+            code=code, publish_status="published"
+        ).first()
+        return _prestataire_to_dict(p) if p else None
+
+    @staticmethod
+    def _list_prestataires(params):
+        from db_api import _prestataire_to_dict
+        from models import Prestataire
+        from sqlalchemy import or_
+
+        page = max(1, int(params.get("page", 1)))
+        page_size = min(100, max(1, int(params.get("page_size", 20))))
+        search = (params.get("search") or "").strip()
+        region = (params.get("region") or "").strip()
+        type_prestataire = (params.get("type_prestataire") or "").strip()
+        statut = (params.get("statut") or "").strip()
+
+        q = Prestataire.query.filter(Prestataire.publish_status == "published")
+        if search:
+            q = q.filter(or_(
+                Prestataire.code.ilike(f"%{search}%"),
+                Prestataire.nom.ilike(f"%{search}%"),
+            ))
+        if region:
+            q = q.filter(Prestataire.region == region)
+        if type_prestataire:
+            q = q.filter(Prestataire.type_prestataire == type_prestataire)
+        if statut:
+            q = q.filter(Prestataire.statut == statut)
+
+        q = q.order_by(Prestataire.nom)
+        total = q.count()
+        items = q.offset((page - 1) * page_size).limit(page_size).all()
+        return {
+            "items": [_prestataire_to_dict(p) for p in items],
+            "total": total, "page": page, "page_size": page_size,
+            "total_pages": max(1, (total + page_size - 1) // page_size),
+        }
+
+    @staticmethod
+    def _export_prestataires(params):
+        from db_api import _prestataire_to_dict
+        from models import Prestataire
+
+        page = max(1, int(params.get("page", 1)))
+        page_size = min(5000, max(1, int(params.get("page_size", 1000))))
+        q = Prestataire.query.filter_by(publish_status="published").order_by(Prestataire.nom)
+        total = q.count()
+        items = q.offset((page - 1) * page_size).limit(page_size).all()
+        return {
+            "items": [_prestataire_to_dict(p) for p in items],
+            "total": total, "page": page, "page_size": page_size,
+            "total_pages": max(1, (total + page_size - 1) // page_size),
+        }
+
+    @staticmethod
+    def _prestataires_regions():
+        from models import Prestataire
+        from extensions import db
+        rows = db.session.query(Prestataire.region).filter(
+            Prestataire.region.isnot(None), Prestataire.region != "",
+            Prestataire.publish_status == "published",
+        ).distinct().order_by(Prestataire.region).all()
+        return [r[0] for r in rows]
+
+    @staticmethod
+    def _prestataires_types():
+        from models import Prestataire
+        from extensions import db
+        rows = db.session.query(Prestataire.type_prestataire).filter(
+            Prestataire.type_prestataire.isnot(None),
+            Prestataire.type_prestataire != "",
+            Prestataire.publish_status == "published",
+        ).distinct().order_by(Prestataire.type_prestataire).all()
+        return [r[0] for r in rows]
+
+    @staticmethod
+    def _prestataires_statuts():
+        from models import Prestataire
+        from extensions import db
+        rows = db.session.query(Prestataire.statut).filter(
+            Prestataire.statut.isnot(None), Prestataire.statut != "",
+            Prestataire.publish_status == "published",
+        ).distinct().order_by(Prestataire.statut).all()
+        return [r[0] for r in rows]
+
+    # ---- Prescripteurs ----
+
+    @staticmethod
+    def _get_prescripteur(params):
+        from db_api import _prescripteur_to_dict
+        from models import Prescripteur
+
+        code = (params.get("code") or "").strip()
+        p = Prescripteur.query.filter_by(
+            code=code, publish_status="published"
+        ).first()
+        return _prescripteur_to_dict(p) if p else None
+
+    @staticmethod
+    def _list_prescripteurs(params):
+        from db_api import _prescripteur_to_dict
+        from models import Prescripteur
+        from sqlalchemy import or_
+
+        page = max(1, int(params.get("page", 1)))
+        page_size = min(100, max(1, int(params.get("page_size", 20))))
+        search = (params.get("search") or "").strip()
+        specialite = (params.get("specialite") or "").strip()
+        corps = (params.get("corps") or "").strip()
+        statut = (params.get("statut") or "").strip()
+
+        q = Prescripteur.query.filter(Prescripteur.publish_status == "published")
+        if search:
+            q = q.filter(or_(
+                Prescripteur.code.ilike(f"%{search}%"),
+                Prescripteur.nom.ilike(f"%{search}%"),
+                Prescripteur.prenom.ilike(f"%{search}%"),
+                Prescripteur.specialite.ilike(f"%{search}%"),
+            ))
+        if specialite:
+            q = q.filter(Prescripteur.specialite == specialite)
+        if corps:
+            q = q.filter(Prescripteur.corps == corps)
+        if statut:
+            q = q.filter(Prescripteur.statut == int(statut))
+
+        total = q.count()
+        items = q.order_by(Prescripteur.nom, Prescripteur.prenom).offset(
+            (page - 1) * page_size
+        ).limit(page_size).all()
+        return {
+            "items": [_prescripteur_to_dict(p) for p in items],
+            "total": total, "page": page, "page_size": page_size,
+            "total_pages": max(1, (total + page_size - 1) // page_size),
+        }
+
+    @staticmethod
+    def _export_prescripteurs(params):
+        from db_api import _prescripteur_to_dict
+        from models import Prescripteur
+
+        page = max(1, int(params.get("page", 1)))
+        page_size = min(5000, max(1, int(params.get("page_size", 1000))))
+        q = Prescripteur.query.filter_by(publish_status="published").order_by(
+            Prescripteur.nom, Prescripteur.prenom
+        )
+        total = q.count()
+        items = q.offset((page - 1) * page_size).limit(page_size).all()
+        return {
+            "items": [_prescripteur_to_dict(p) for p in items],
+            "total": total, "page": page, "page_size": page_size,
+            "total_pages": max(1, (total + page_size - 1) // page_size),
+        }
+
+    @staticmethod
+    def _prescripteurs_specialites():
+        from models import Prescripteur
+        from extensions import db
+        rows = db.session.query(Prescripteur.specialite).filter(
+            Prescripteur.specialite.isnot(None),
+            Prescripteur.publish_status == "published",
+        ).distinct().order_by(Prescripteur.specialite).all()
+        return [r[0] for r in rows if r[0]]
+
+    @staticmethod
+    def _prescripteurs_corps():
+        from models import Prescripteur
+        from extensions import db
+        rows = db.session.query(Prescripteur.corps).filter(
+            Prescripteur.corps.isnot(None),
+            Prescripteur.publish_status == "published",
+        ).distinct().order_by(Prescripteur.corps).all()
+        return [r[0] for r in rows if r[0]]
+
+    # ---- Types prestataire global ----
+
+    @staticmethod
+    def _types_prestataire_global():
+        from models import TypePrestataire
+        types = TypePrestataire.query.order_by(
+            TypePrestataire.niveau_soins, TypePrestataire.nom
+        ).all()
+        return [{"nom": t.nom, "level": t.niveau_soins} for t in types]
+
+    # ---- Tarifs history ----
+
+    @staticmethod
+    def _tarif_history(params):
+        from db_api import _tarif_to_dict
+        from models import Tarif
+
+        entity_type = (params.get("entity_type") or "").strip()
+        entity_code = (params.get("entity_code") or "").strip()
+        tarifs = Tarif.query.filter_by(
+            entity_type=entity_type, entity_code=entity_code
+        ).order_by(Tarif.type_prestataire, Tarif.date_debut.desc()).all()
+        return {
+            "entity_type": entity_type,
+            "entity_code": entity_code,
+            "tarifs": [_tarif_to_dict(t) for t in tarifs],
+            "count": len(tarifs),
+        }
+
+    # ---- Stats ----
+
+    @staticmethod
+    def _stats():
+        from models import (
+            ActeMedical, ProduitPharmaceutique, Tarif, SejourHospitalier,
+            Prestataire, Prescripteur, SearchLog, ConsumerState,
+        )
+        from extensions import db
+        from sqlalchemy import func
+
+        actes_count = ActeMedical.query.filter_by(publish_status="published").count()
+        produits_count = ProduitPharmaceutique.query.filter_by(publish_status="published").count()
+        sejours_count = SejourHospitalier.query.filter_by(publish_status="published").count()
+        prestataires_count = Prestataire.query.filter_by(publish_status="published").count()
+        prescripteurs_count = Prescripteur.query.filter_by(publish_status="published").count()
+        tarifs_count = Tarif.query.filter_by(date_fin=None).count()
+        tarifs_history = Tarif.query.count()
+        searches_count = SearchLog.query.count()
+
+        consumer_states = ConsumerState.query.all()
+        consumer = {}
+        for s in consumer_states:
+            consumer[s.module] = {
+                "current_prefix": s.current_prefix,
+                "current_offset": s.current_offset,
+                "total_processed": s.total_processed,
+                "cycle_count": s.cycle_count,
+                "last_run_at": s.last_run_at.isoformat() if s.last_run_at else None,
+            }
+
+        derniere_acte = db.session.query(func.max(ActeMedical.last_seen_at)).scalar()
+        derniere_produit = db.session.query(func.max(ProduitPharmaceutique.last_seen_at)).scalar()
+        dates = [d for d in [derniere_acte, derniere_produit] if d]
+        derniere_mise_a_jour = max(dates).isoformat() + "Z" if dates else None
+
+        return {
+            "actes_count": actes_count,
+            "produits_count": produits_count,
+            "sejours_count": sejours_count,
+            "prestataires_count": prestataires_count,
+            "prescripteurs_count": prescripteurs_count,
+            "tarifs_active": tarifs_count,
+            "tarifs_total": tarifs_history,
+            "searches_count": searches_count,
+            "consumer": consumer,
+            "derniere_mise_a_jour": derniere_mise_a_jour,
+        }
+
+    # ---- Cross-module search ----
+
+    @staticmethod
+    def _search(params):
+        from db_api import (
+            _acte_to_dict, _produit_to_dict,
+            _prestataire_to_dict, _prescripteur_to_dict,
+        )
+        from models import ActeMedical, ProduitPharmaceutique, Prestataire, Prescripteur
+        from sqlalchemy import or_
+
+        q = (params.get("q") or "").strip()
+        limit = min(50, max(1, int(params.get("limit", 10))))
+
+        actes = ActeMedical.query.filter(
+            ActeMedical.publish_status == "published",
+            or_(ActeMedical.code.ilike(f"%{q}%"), ActeMedical.libelle.ilike(f"%{q}%")),
+        ).limit(limit).all()
+
+        produits = ProduitPharmaceutique.query.filter(
+            ProduitPharmaceutique.publish_status == "published",
+            or_(
+                ProduitPharmaceutique.code.ilike(f"%{q}%"),
+                ProduitPharmaceutique.nom_commercial.ilike(f"%{q}%"),
+                ProduitPharmaceutique.dci.ilike(f"%{q}%"),
+            ),
+        ).limit(limit).all()
+
+        prestataires = Prestataire.query.filter(
+            Prestataire.publish_status == "published",
+            or_(Prestataire.code.ilike(f"%{q}%"), Prestataire.nom.ilike(f"%{q}%")),
+        ).limit(limit).all()
+
+        prescripteurs = Prescripteur.query.filter(
+            Prescripteur.publish_status == "published",
+            or_(
+                Prescripteur.code.ilike(f"%{q}%"),
+                Prescripteur.nom.ilike(f"%{q}%"),
+                Prescripteur.prenom.ilike(f"%{q}%"),
+                Prescripteur.specialite.ilike(f"%{q}%"),
+            ),
+        ).limit(limit).all()
+
+        return {
+            "actes": [_acte_to_dict(a) for a in actes],
+            "produits": [_produit_to_dict(p) for p in produits],
+            "prestataires": [_prestataire_to_dict(p) for p in prestataires],
+            "prescripteurs": [_prescripteur_to_dict(p) for p in prescripteurs],
+            "actes_count": len(actes),
+            "produits_count": len(produits),
+            "prestataires_count": len(prestataires),
+            "prescripteurs_count": len(prescripteurs),
+        }
+
+    # ---- Simulation séjour ----
+
+    @staticmethod
+    def _simulation_sejour(params):
+        from models import SejourHospitalier
+
+        type_prestataire = (params.get("type_prestataire") or "").strip()
+        salle = (params.get("salle") or "").strip()
+        duree = int(params.get("duree_sejour", 1))
+        prix_journalier = (params.get("prix_journalier") or "").strip()
+
+        if not type_prestataire or not salle or duree < 1:
+            return {"error": "type_prestataire, salle, duree_sejour required"}
+
+        duree = min(duree, 365)
+        tranches = SejourHospitalier.query.filter_by(
+            type_prestataire=type_prestataire,
+            salle_hospitalisation=salle,
+        ).filter(
+            SejourHospitalier.publish_status == "published",
+        ).order_by(SejourHospitalier.jour_debut).all()
+
+        if not tranches:
+            return {"message": "Aucun tarif trouvé pour cette combinaison"}
+
+        tranche_ranges = []
+        for i, t in enumerate(tranches):
+            start = t.jour_debut
+            end = t.jour_fin if t.jour_fin else (tranches[i + 1].jour_debut - 1 if i + 1 < len(tranches) else 999)
+            tranche_ranges.append({
+                "label": t.libelle_duree_sejour,
+                "jour_debut": start, "jour_fin": end,
+                "tarif_unitaire": float(t.base_remboursement) if t.base_remboursement else 0,
+                "taux_prise_en_charge": float(t.taux_prise_en_charge) if t.taux_prise_en_charge else 0,
+            })
+
+        prix_j = float(prix_journalier) if prix_journalier else None
+        detail_jours, tranche_stats, cumul = [], {}, 0
+
+        for day in range(1, duree + 1):
+            current = tranche_ranges[-1]
+            for tr in tranche_ranges:
+                if tr["jour_debut"] <= day <= tr["jour_fin"]:
+                    current = tr
+                    break
+
+            tarif = current["tarif_unitaire"]
+            tarif_jour = prix_j if prix_j is not None else tarif
+            cumul += tarif_jour
+            label = current["label"]
+
+            if label not in tranche_stats:
+                tranche_stats[label] = {
+                    "label": label,
+                    "jour_debut": current["jour_debut"], "jour_fin": current["jour_fin"],
+                    "tarif_unitaire": tarif,
+                    "taux_prise_en_charge": current["taux_prise_en_charge"],
+                    "nb_jours_appliques": 0, "sous_total": 0, "sous_total_sejour": 0,
+                }
+            tranche_stats[label]["nb_jours_appliques"] += 1
+            tranche_stats[label]["sous_total"] += tarif
+            tranche_stats[label]["sous_total_sejour"] += tarif_jour
+
+            detail_jours.append({
+                "jour": day, "tranche": label,
+                "tarif_unitaire": tarif, "tarif_jour_total": tarif_jour,
+                "cumul": cumul, "taux_prise_en_charge": current["taux_prise_en_charge"],
+            })
+
+        total_pbr = sum(s["sous_total"] for s in tranche_stats.values())
+        total_sejour = sum(s["sous_total_sejour"] for s in tranche_stats.values())
+        base_calcul = min(total_sejour, total_pbr)
+
+        total_remboursable = 0
+        for s in tranche_stats.values():
+            base_tranche = min(s["sous_total_sejour"], s["sous_total"])
+            total_remboursable += (s["taux_prise_en_charge"] / 100) * base_tranche
+        total_remboursable = round(total_remboursable)
+        part_patient = total_sejour - total_remboursable
+        taux_moyen = (total_remboursable / base_calcul * 100) if base_calcul > 0 else 0
+
+        tranches_result = []
+        for tr in tranche_ranges:
+            label = tr["label"]
+            if label in tranche_stats:
+                s = tranche_stats[label]
+                tranches_result.append({
+                    "label": s["label"],
+                    "jour_debut": s["jour_debut"],
+                    "jour_fin": min(s["jour_fin"], duree) if s["jour_fin"] < 999 else duree,
+                    "tarif_unitaire": s["tarif_unitaire"],
+                    "taux_prise_en_charge": s["taux_prise_en_charge"],
+                    "nb_jours_appliques": s["nb_jours_appliques"],
+                    "sous_total": s["sous_total"],
+                    "sous_total_sejour": s["sous_total_sejour"] if prix_j is not None else None,
+                })
+
+        return {
+            "type_prestataire": type_prestataire, "salle": salle,
+            "duree_sejour": duree, "tranches": tranches_result,
+            "detail_jours": detail_jours,
+            "total_sejour": total_sejour, "total_pbr": total_pbr,
+            "base_calcul_remboursement": base_calcul,
+            "total_remboursable": total_remboursable,
+            "part_patient": part_patient,
+            "taux_moyen": round(taux_moyen, 2),
+            "message": None,
+        }
+
+    # ===================================================================
+    # TNS implementations
+    # ===================================================================
+
+    @staticmethod
+    def _tns_list_actes(params):
+        from tns.api import _acte_to_dict
+        from tns.models import TnsActe, TnsActeTarifPrestataire, TnsCategory, TnsGroupe, TnsActeGroupe
+        from sqlalchemy import or_
+
+        page = max(1, int(params.get("page", 1)))
+        page_size = min(100, max(1, int(params.get("page_size", 20))))
+        search = (params.get("search") or "").strip()
+        category_id = params.get("category_id")
+        type_prestataire = params.get("type_prestataire")
+        code = (params.get("code") or "").strip()
+        actif = (params.get("actif") or "true").lower()
+
+        q = TnsActe.query.filter(TnsActe.publish_status == "published")
+        if actif == "true":
+            q = q.filter(TnsActe.actif == True)
+        q = q.filter(TnsActe.is_section_header == False)
+
+        if search:
+            q = q.filter(or_(
+                TnsActe.libelle.ilike(f"%{search}%"),
+                TnsActe.code.ilike(f"%{search}%"),
+            ))
+        if code:
+            q = q.filter(TnsActe.code.ilike(f"%{code}%"))
+        if category_id:
+            cat_ids = [int(category_id)]
+            children = TnsCategory.query.filter_by(parent_id=int(category_id)).all()
+            cat_ids.extend([c.id for c in children])
+            q = q.filter(TnsActe.category_id.in_(cat_ids))
+        if type_prestataire:
+            q = q.filter(TnsActe.tarifs_prestataire.any(
+                TnsActeTarifPrestataire.type_prestataire == type_prestataire
+            ))
+
+        q = q.order_by(TnsActe.ordre.nullslast(), TnsActe.code)
+        total = q.count()
+        items = q.offset((page - 1) * page_size).limit(page_size).all()
+        return {
+            "items": [_acte_to_dict(a) for a in items],
+            "total": total, "page": page, "page_size": page_size,
+            "total_pages": max(1, (total + page_size - 1) // page_size),
+        }
+
+    @staticmethod
+    def _tns_list_produits(params):
+        from tns.api import _produit_to_dict
+        from tns.models import TnsProduitSante
+        from sqlalchemy import or_
+
+        page = max(1, int(params.get("page", 1)))
+        page_size = min(100, max(1, int(params.get("page_size", 20))))
+        search = (params.get("search") or "").strip()
+        classe = (params.get("classe") or "").strip()
+        forme = (params.get("forme") or "").strip()
+        type_produit = (params.get("type_produit") or "").strip()
+        actif = (params.get("actif") or "true").lower()
+
+        q = TnsProduitSante.query.filter(TnsProduitSante.publish_status == "published")
+        if actif == "true":
+            q = q.filter(TnsProduitSante.actif == True)
+        if search:
+            q = q.filter(or_(
+                TnsProduitSante.nom_medicament.ilike(f"%{search}%"),
+                TnsProduitSante.dci.ilike(f"%{search}%"),
+                TnsProduitSante.code_produit.ilike(f"%{search}%"),
+            ))
+        if classe:
+            q = q.filter(TnsProduitSante.classe_pharmacotherapeutique.ilike(f"%{classe}%"))
+        if forme:
+            q = q.filter(TnsProduitSante.forme.ilike(f"%{forme}%"))
+        if type_produit:
+            q = q.filter(TnsProduitSante.type_produit == type_produit)
+
+        q = q.order_by(TnsProduitSante.nom_medicament)
+        total = q.count()
+        items = q.offset((page - 1) * page_size).limit(page_size).all()
+        return {
+            "items": [_produit_to_dict(p) for p in items],
+            "total": total, "page": page, "page_size": page_size,
+            "total_pages": max(1, (total + page_size - 1) // page_size),
+        }
+
+    @staticmethod
+    def _tns_search(params):
+        from tns.api import _acte_to_dict, _produit_to_dict
+        from tns.models import TnsActe, TnsProduitSante
+        from sqlalchemy import or_
+
+        q_term = (params.get("q") or "").strip()
+        page = max(1, int(params.get("page", 1)))
+        page_size = min(100, max(1, int(params.get("page_size", 20))))
+
+        result = {"actes": [], "produits": [], "total_actes": 0, "total_produits": 0}
+        if not q_term:
+            return result
+
+        aq = TnsActe.query.filter(
+            TnsActe.publish_status == "published",
+            TnsActe.actif == True, TnsActe.is_section_header == False,
+            or_(TnsActe.libelle.ilike(f"%{q_term}%"), TnsActe.code.ilike(f"%{q_term}%")),
+        )
+        result["total_actes"] = aq.count()
+        actes = aq.order_by(TnsActe.code).offset((page - 1) * page_size).limit(page_size).all()
+        result["actes"] = [_acte_to_dict(a) for a in actes]
+
+        pq = TnsProduitSante.query.filter(
+            TnsProduitSante.publish_status == "published",
+            TnsProduitSante.actif == True,
+            or_(
+                TnsProduitSante.nom_medicament.ilike(f"%{q_term}%"),
+                TnsProduitSante.dci.ilike(f"%{q_term}%"),
+                TnsProduitSante.code_produit.ilike(f"%{q_term}%"),
+            ),
+        )
+        result["total_produits"] = pq.count()
+        produits = pq.order_by(TnsProduitSante.nom_medicament).offset(
+            (page - 1) * page_size
+        ).limit(page_size).all()
+        result["produits"] = [_produit_to_dict(p) for p in produits]
+
+        return result

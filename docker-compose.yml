@@ -101,8 +101,30 @@ services:
         condition: service_healthy
     environment:
       - NEXT_PUBLIC_API_URL=http://prestaplus-proxy:5001
+      - MQ_CONSUMER_URL=http://refamu-rmq-consumer:8081
       - NEXT_PUBLIC_API_USER=admin
       - NEXT_PUBLIC_API_PASSWORD=password123
+
+  # ---------- RabbitMQ Consumer (request/reply) ----------
+  refamu-rmq-consumer:
+    build:
+      context: .
+      dockerfile: Dockerfile.consumer
+    container_name: refamu-rmq-consumer
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    ports:
+      - "8081:8081"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8081/health')\""]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
 
 volumes:
   pgdata:

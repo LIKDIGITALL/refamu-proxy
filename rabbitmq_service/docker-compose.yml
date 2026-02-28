@@ -1,0 +1,56 @@
+services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    container_name: rabbitmq
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    healthcheck:
+      test: rabbitmq-diagnostics -q ping
+      interval: 30s
+      timeout: 30s
+      retries: 3
+
+  publisher:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: publisher-service
+    ports:
+      - "8080:8080"
+    environment:
+      - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672/
+      - EXCHANGE_PREFIX=likosapi_dev
+      - API_KEY=dev-api-key
+      - LOG_LEVEL=DEBUG
+      - MAX_RETRIES=3
+      - RETRY_DELAY=5
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    volumes:
+      - ./logs:/app/logs  # Mount logs directory if needed
+    restart: unless-stopped
+
+  # Alternative: use pre-built image
+  publisher-prod:
+    image: ${DOCKER_REGISTRY:-}publisher-service:${VERSION:-latest}
+    container_name: publisher-service-prod
+    ports:
+      - "8081:8080"
+    environment:
+      - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672/
+      - EXCHANGE_PREFIX=likosapi_prod
+      - API_KEY=${PROD_API_KEY:-changeme}
+      - LOG_LEVEL=INFO
+      - MAX_RETRIES=5
+      - RETRY_DELAY=10
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    profiles:
+      - prod

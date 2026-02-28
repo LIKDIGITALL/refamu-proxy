@@ -1,0 +1,5 @@
+aiohttp==3.9.1
+aio-pika==9.3.0
+python-dotenv==1.0.0
+# NOTE: requests, flask, psycopg2 versions come from app_requirements.txt
+# Only list packages not in the main requirements here

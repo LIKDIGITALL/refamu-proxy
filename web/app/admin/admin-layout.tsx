@@ -21,6 +21,7 @@ import {
   LogOut,
   ChevronDown,
   ChevronRight,
+  Activity,
 } from 'lucide-react';
 import { useAdminAuth } from './context';
 import { getModelsByGroup } from '@/lib/admin-model-registry';
@@ -161,6 +162,13 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           <Link href="/admin/updates" className={linkClass('/admin/updates')} onClick={onNavigate}>
             <RefreshCw className="w-4 h-4" />
             Mise à jour
+          </Link>
+        )}
+
+        {hasRole('admin', 'manager') && (
+          <Link href="/admin/mq-consumer" className={linkClass('/admin/mq-consumer')} onClick={onNavigate}>
+            <Activity className="w-4 h-4" />
+            Consumer MQ
           </Link>
         )}
 

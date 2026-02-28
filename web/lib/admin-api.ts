@@ -506,4 +506,43 @@ export async function adminGetTnsImportStatus(): Promise<Record<string, unknown>
   return res.data.data;
 }
 
+// ---------------------------------------------------------------------------
+// MQ Consumer monitoring
+// ---------------------------------------------------------------------------
+
+export interface MqLaneHealth {
+  queue: string;
+  prefetch: number;
+  processed: number;
+  errors: number;
+}
+
+export interface MqConsumerHealth {
+  status: 'healthy' | 'unhealthy';
+  service: string;
+  rabbitmq_connected: boolean;
+  exchange: string;
+  lanes: Record<string, MqLaneHealth>;
+  total_processed: number;
+  total_errors: number;
+  uptime_seconds: number;
+  timestamp: string;
+}
+
+export async function fetchMqConsumerHealth(): Promise<MqConsumerHealth> {
+  const res = await axios.get<MqConsumerHealth>('/api/mq-consumer/health');
+  return res.data;
+}
+
+export interface MqConsumerMetrics {
+  lanes: Record<string, { processed: number; errors: number }>;
+  total_processed: number;
+  total_errors: number;
+}
+
+export async function fetchMqConsumerMetrics(): Promise<MqConsumerMetrics> {
+  const res = await axios.get<MqConsumerMetrics>('/api/mq-consumer/metrics');
+  return res.data;
+}
+
 export default adminApi;
