@@ -20,7 +20,7 @@ from models import (
     User, ApiKey, AuditLog,
     ActeMedical, ProduitPharmaceutique, Tarif,
     SejourHospitalier, Prestataire, Prescripteur,
-    TypePrestataire,
+    TypePrestataire, Patient,
 )
 from tns.models import (
     TnsCategory, TnsActe, TnsActeTarifPrestataire,
@@ -62,9 +62,9 @@ def _serialize_value(v):
 
 def _acte_to_dict(a):
     return {
-        "id": a.id, "code": a.code, "libelle": a.libelle,
-        "statut": a.statut, "article": a.article, "chapitre": a.chapitre,
-        "titre": a.titre, "extra_info": a.extra_info,
+        "id": a.id, "code": a.code, "label": a.libelle,
+        "status": a.statut, "group_code": a.article, "category": a.chapitre,
+        "group": a.titre, "extra_info": a.extra_info,
         "first_seen_at": _serialize_value(a.first_seen_at),
         "last_seen_at": _serialize_value(a.last_seen_at),
         "publish_status": a.publish_status,
@@ -76,11 +76,11 @@ def _acte_to_dict(a):
 
 def _produit_to_dict(p):
     return {
-        "id": p.id, "code": p.code, "nom_commercial": p.nom_commercial,
-        "dci": p.dci, "forme": p.forme, "type_medicament": p.type_medicament,
-        "dosage": p.dosage, "groupe_therapeutique": p.groupe_therapeutique,
-        "type_emballage": p.type_emballage, "quantite": p.quantite,
-        "statut": p.statut, "extra_info": p.extra_info,
+        "id": p.id, "code": p.code, "label": p.nom_commercial,
+        "dci": p.dci, "form": p.forme, "drug_type": p.type_medicament,
+        "dosage": p.dosage, "therapeutic_group": p.groupe_therapeutique,
+        "packaging": p.type_emballage, "quantity": p.quantite,
+        "status": p.statut, "extra_info": p.extra_info,
         "first_seen_at": _serialize_value(p.first_seen_at),
         "last_seen_at": _serialize_value(p.last_seen_at),
         "publish_status": p.publish_status,
@@ -93,13 +93,13 @@ def _produit_to_dict(p):
 def _tarif_to_dict(t):
     return {
         "id": t.id, "entity_type": t.entity_type, "entity_code": t.entity_code,
-        "type_prestataire": t.type_prestataire,
-        "base_remboursement": float(t.base_remboursement) if t.base_remboursement else None,
-        "taux_remboursement": t.taux_remboursement,
-        "part_inam": float(t.part_inam) if t.part_inam else None,
-        "part_assure": float(t.part_assure) if t.part_assure else None,
-        "date_debut": _serialize_value(t.date_debut),
-        "date_fin": _serialize_value(t.date_fin),
+        "level_reference": t.type_prestataire,
+        "base_price": float(t.base_remboursement) if t.base_remboursement else None,
+        "rate": t.taux_remboursement,
+        "inam_share": float(t.part_inam) if t.part_inam else None,
+        "insured_share": float(t.part_assure) if t.part_assure else None,
+        "start_date": _serialize_value(t.date_debut),
+        "end_date": _serialize_value(t.date_fin),
         "publish_status": t.publish_status,
         "created_by_id": t.created_by_id, "updated_by_id": t.updated_by_id,
         "published_by_id": t.published_by_id,
@@ -109,12 +109,12 @@ def _tarif_to_dict(t):
 
 def _sejour_to_dict(s):
     return {
-        "id": s.id, "type_prestataire": s.type_prestataire,
-        "salle_hospitalisation": s.salle_hospitalisation,
-        "libelle_duree_sejour": s.libelle_duree_sejour,
-        "jour_debut": s.jour_debut, "jour_fin": s.jour_fin,
-        "base_remboursement": float(s.base_remboursement) if s.base_remboursement else 0,
-        "taux_prise_en_charge": float(s.taux_prise_en_charge) if s.taux_prise_en_charge else 0,
+        "id": s.id, "level_reference": s.type_prestataire,
+        "room_type": s.salle_hospitalisation,
+        "duration_name": s.libelle_duree_sejour,
+        "duration_min": s.jour_debut, "duration_max": s.jour_fin,
+        "base_price": float(s.base_remboursement) if s.base_remboursement else 0,
+        "rate": float(s.taux_prise_en_charge) if s.taux_prise_en_charge else 0,
         "publish_status": s.publish_status,
         "created_by_id": s.created_by_id, "updated_by_id": s.updated_by_id,
         "published_by_id": s.published_by_id,
@@ -124,9 +124,9 @@ def _sejour_to_dict(s):
 
 def _prestataire_to_dict(p):
     return {
-        "id": p.id, "code": p.code, "nom": p.nom,
-        "type_prestataire": p.type_prestataire, "region": p.region,
-        "statut": p.statut, "telephone": p.telephone, "extra_info": p.extra_info,
+        "id": p.id, "code": p.code, "name": p.nom,
+        "type": p.type_prestataire, "medical_region": p.region,
+        "status": p.statut, "phone": p.telephone, "extra_info": p.extra_info,
         "first_seen_at": _serialize_value(p.first_seen_at),
         "last_seen_at": _serialize_value(p.last_seen_at),
         "publish_status": p.publish_status,
@@ -138,11 +138,11 @@ def _prestataire_to_dict(p):
 
 def _prescripteur_to_dict(p):
     return {
-        "id": p.id, "code": p.code, "nom": p.nom, "prenom": p.prenom,
-        "specialite": p.specialite, "corps": p.corps,
-        "telephone": p.telephone, "telephone2": p.telephone2,
-        "email": p.email, "adresse": p.adresse, "fax": p.fax,
-        "num_carte_identite": p.num_carte_identite, "statut": p.statut,
+        "id": p.id, "code": p.code, "last_name": p.nom, "first_name": p.prenom,
+        "speciality": p.specialite, "category": p.corps,
+        "phone": p.telephone, "phone_2": p.telephone2,
+        "email": p.email, "address": p.adresse, "fax": p.fax,
+        "id_card_number": p.num_carte_identite, "status": p.statut,
         "publish_status": p.publish_status,
         "created_by_id": p.created_by_id, "updated_by_id": p.updated_by_id,
         "published_by_id": p.published_by_id,
@@ -247,6 +247,40 @@ def _tns_groupe_to_dict(g_obj):
     }
 
 
+def _patient_to_dict(p):
+    return {
+        "id": p.id, "amu_number": p.amu_number,
+        "first_name": p.first_name, "last_name": p.last_name,
+        "full_name": p.full_name,
+        "birth_date": _serialize_value(p.birth_date),
+        "birth_place": p.birth_place, "sex": p.sex,
+        "phone": p.phone, "email": p.email, "address": p.address,
+        "citizenship": p.citizenship,
+        "regime": p.regime, "is_tns": p.is_tns,
+        "branch": p.branch, "branch_code": p.branch_code,
+        "profile": p.profile, "profile_code": p.profile_code,
+        "amu_profile": p.amu_profile, "member_type": p.member_type,
+        "card_number": p.card_number, "card_type": p.card_type,
+        "insurance_number": p.insurance_number,
+        "employer_number": p.employer_number, "employer_name": p.employer_name,
+        "main_insured_name": p.main_insured_name,
+        "main_insured_card_number": p.main_insured_card_number,
+        "family_id": p.family_id, "relation": p.relation, "relation_code": p.relation_code,
+        "active": p.active, "is_deceased": p.is_deceased,
+        "is_compliant": p.is_compliant,
+        "state": p.state, "state_code": p.state_code,
+        "blood_type": p.blood_type, "medical_history": p.medical_history,
+        "sync_status": p.sync_status,
+        "last_sync_date": _serialize_value(p.last_sync_date),
+        "extra_info": p.extra_info,
+        "created_at": _serialize_value(p.created_at),
+        "publish_status": p.publish_status,
+        "created_by_id": p.created_by_id, "updated_by_id": p.updated_by_id,
+        "published_by_id": p.published_by_id,
+        "published_at": _serialize_value(p.published_at),
+    }
+
+
 # ---------------------------------------------------------------------------
 # Tarif on_create hook: close previous tarif for same entity + prestataire
 # ---------------------------------------------------------------------------
@@ -284,43 +318,66 @@ def _tarif_on_create(new_tarif):
 MODEL_REGISTRY = {
     "actes": {
         "model": ActeMedical,
-        "writable": ["code", "libelle", "statut", "article", "chapitre", "titre", "extra_info"],
+        "field_map": {
+            "code": "code", "label": "libelle", "status": "statut",
+            "group_code": "article", "category": "chapitre", "group": "titre",
+            "extra_info": "extra_info",
+        },
         "search_fields": ["code", "libelle"],
         "to_dict": _acte_to_dict,
     },
     "produits": {
         "model": ProduitPharmaceutique,
-        "writable": ["code", "nom_commercial", "dci", "forme", "type_medicament",
-                      "dosage", "groupe_therapeutique", "type_emballage", "quantite", "statut", "extra_info"],
+        "field_map": {
+            "code": "code", "label": "nom_commercial", "dci": "dci",
+            "form": "forme", "drug_type": "type_medicament", "dosage": "dosage",
+            "therapeutic_group": "groupe_therapeutique", "packaging": "type_emballage",
+            "quantity": "quantite", "status": "statut", "extra_info": "extra_info",
+        },
         "search_fields": ["code", "nom_commercial", "dci"],
         "to_dict": _produit_to_dict,
     },
     "tarifs": {
         "model": Tarif,
-        "writable": ["entity_type", "entity_code", "type_prestataire",
-                      "base_remboursement", "taux_remboursement", "part_inam", "part_assure",
-                      "date_debut", "date_fin"],
+        "field_map": {
+            "entity_type": "entity_type", "entity_code": "entity_code",
+            "level_reference": "type_prestataire", "base_price": "base_remboursement",
+            "rate": "taux_remboursement", "inam_share": "part_inam",
+            "insured_share": "part_assure", "start_date": "date_debut", "end_date": "date_fin",
+        },
         "search_fields": ["entity_code"],
         "to_dict": _tarif_to_dict,
         "on_create": _tarif_on_create,
     },
     "sejours": {
         "model": SejourHospitalier,
-        "writable": ["type_prestataire", "salle_hospitalisation", "libelle_duree_sejour",
-                      "jour_debut", "jour_fin", "base_remboursement", "taux_prise_en_charge"],
+        "field_map": {
+            "level_reference": "type_prestataire", "room_type": "salle_hospitalisation",
+            "duration_name": "libelle_duree_sejour", "duration_min": "jour_debut",
+            "duration_max": "jour_fin", "base_price": "base_remboursement",
+            "rate": "taux_prise_en_charge",
+        },
         "search_fields": ["type_prestataire", "salle_hospitalisation"],
         "to_dict": _sejour_to_dict,
     },
     "prestataires": {
         "model": Prestataire,
-        "writable": ["code", "nom", "type_prestataire", "region", "statut", "telephone", "extra_info"],
+        "field_map": {
+            "code": "code", "name": "nom", "type": "type_prestataire",
+            "medical_region": "region", "status": "statut", "phone": "telephone",
+            "extra_info": "extra_info",
+        },
         "search_fields": ["code", "nom"],
         "to_dict": _prestataire_to_dict,
     },
     "prescripteurs": {
         "model": Prescripteur,
-        "writable": ["code", "nom", "prenom", "specialite", "corps", "telephone",
-                      "telephone2", "email", "adresse", "fax", "num_carte_identite", "statut"],
+        "field_map": {
+            "code": "code", "last_name": "nom", "first_name": "prenom",
+            "speciality": "specialite", "category": "corps", "phone": "telephone",
+            "phone_2": "telephone2", "email": "email", "address": "adresse",
+            "fax": "fax", "id_card_number": "num_carte_identite", "status": "statut",
+        },
         "search_fields": ["code", "nom", "prenom"],
         "to_dict": _prescripteur_to_dict,
     },
@@ -366,6 +423,24 @@ MODEL_REGISTRY = {
         "search_fields": ["nom"],
         "to_dict": _tns_groupe_to_dict,
     },
+    "patients": {
+        "model": Patient,
+        "writable": [
+            "amu_number", "first_name", "last_name", "full_name",
+            "birth_date", "birth_place", "sex", "phone", "email", "address",
+            "citizenship", "regime", "is_tns", "branch", "branch_code",
+            "profile", "profile_code", "amu_profile", "member_type",
+            "card_number", "card_type", "insurance_number",
+            "employer_number", "employer_name",
+            "main_insured_name", "main_insured_card_number",
+            "family_id", "relation", "relation_code",
+            "active", "is_deceased", "is_compliant", "state", "state_code",
+            "blood_type", "medical_history",
+            "sync_status", "extra_info",
+        ],
+        "search_fields": ["amu_number", "first_name", "last_name", "insurance_number", "card_number"],
+        "to_dict": _patient_to_dict,
+    },
 }
 
 
@@ -405,10 +480,18 @@ def _safe_set(item, field, value):
 
 def _register_crud(bp, name, config):
     Model = config["model"]
-    writable = config["writable"]
+    field_map = config.get("field_map")  # English API key -> French DB column
+    writable = list(field_map.values()) if field_map else config.get("writable", [])
+    reverse_map = {v: k for k, v in field_map.items()} if field_map else None
     search_fields = config["search_fields"]
     to_dict = config["to_dict"]
     on_create = config.get("on_create")
+
+    def _resolve_db_col(api_key):
+        """Map an English API key to its French DB column name."""
+        if field_map and api_key in field_map:
+            return field_map[api_key]
+        return api_key  # fallback: key is already a DB column
 
     # LIST
     @bp.route(f"/{name}", methods=["GET"], endpoint=f"admin_{name}_list")
@@ -430,8 +513,10 @@ def _register_crud(bp, name, config):
                 q = q.filter(or_(*conditions))
         if status_filter:
             q = q.filter(Model.publish_status == status_filter)
-        if filter_field and filter_value and hasattr(Model, filter_field):
-            q = q.filter(getattr(Model, filter_field) == filter_value)
+        if filter_field and filter_value:
+            db_col = _resolve_db_col(filter_field)
+            if hasattr(Model, db_col):
+                q = q.filter(getattr(Model, db_col) == filter_value)
 
         total = q.count()
         items = q.offset((page - 1) * page_size).limit(page_size).all()
@@ -460,9 +545,14 @@ def _register_crud(bp, name, config):
     def create_item():
         data = request.get_json(silent=True) or {}
         item = Model()
-        for field in writable:
-            if field in data:
-                _safe_set(item, field, data[field])
+        if field_map:
+            for api_key, db_col in field_map.items():
+                if api_key in data:
+                    _safe_set(item, db_col, data[api_key])
+        else:
+            for field in writable:
+                if field in data:
+                    _safe_set(item, field, data[field])
 
         user = g.current_user
         if user.has_any_role("admin", "manager"):
@@ -491,11 +581,18 @@ def _register_crud(bp, name, config):
             return _resp(error="Not found", code=404)
         data = request.get_json(silent=True) or {}
         old_values = {}
-        for field in writable:
-            if field in data:
-                old_val = getattr(item, field, None)
-                old_values[field] = _serialize_value(old_val)
-                _safe_set(item, field, data[field])
+        if field_map:
+            for api_key, db_col in field_map.items():
+                if api_key in data:
+                    old_val = getattr(item, db_col, None)
+                    old_values[api_key] = _serialize_value(old_val)
+                    _safe_set(item, db_col, data[api_key])
+        else:
+            for field in writable:
+                if field in data:
+                    old_val = getattr(item, field, None)
+                    old_values[field] = _serialize_value(old_val)
+                    _safe_set(item, field, data[field])
 
         user = g.current_user
         item.updated_by_id = user.id
@@ -936,6 +1033,7 @@ def update_status():
         "sejours": SejourHospitalier.query.count(),
         "prestataires": Prestataire.query.count(),
         "prescripteurs": Prescripteur.query.count(),
+        "patients": Patient.query.count(),
     }
 
     # TNS counts
@@ -1133,3 +1231,91 @@ def delete_type_prestataire(type_id):
     db.session.delete(t)
     db.session.commit()
     return _resp(message=f"Type '{t.nom}' supprimé")
+
+
+# ---------------------------------------------------------------------------
+# Patient import (batch upsert)
+# ---------------------------------------------------------------------------
+
+@admin_bp.route("/patients/import", methods=["POST"])
+@jwt_or_api_key_required
+@role_required("admin", "manager")
+def import_patients():
+    """Batch upsert patients. Body: {"patients": [{...}, ...]}"""
+    data = request.get_json(silent=True) or {}
+    patients_data = data.get("patients", [])
+
+    if not patients_data:
+        return _resp(error="No patients provided", code=400)
+
+    created = 0
+    updated = 0
+    errors = []
+
+    for idx, pdata in enumerate(patients_data):
+        amu_number = (pdata.get("amu_number") or pdata.get("name") or "").strip()
+        if not amu_number:
+            errors.append({"index": idx, "error": "Missing amu_number"})
+            continue
+
+        # Determine regime from is_tns flag
+        is_tns = pdata.get("is_tns", False)
+        regime = "tns" if is_tns else pdata.get("regime", "cnss")
+
+        existing = Patient.query.filter_by(amu_number=amu_number).first()
+        if existing:
+            # Update
+            for field in [
+                "first_name", "last_name", "full_name", "birth_date", "birth_place",
+                "sex", "phone", "email", "address", "citizenship",
+                "is_tns", "branch", "branch_code", "profile", "profile_code",
+                "amu_profile", "member_type",
+                "card_number", "card_type", "insurance_number",
+                "employer_number", "employer_name",
+                "main_insured_name", "main_insured_card_number",
+                "family_id", "relation", "relation_code",
+                "active", "is_deceased", "is_compliant", "state", "state_code",
+                "blood_type", "medical_history", "extra_info",
+            ]:
+                if field in pdata:
+                    _safe_set(existing, field, pdata[field])
+            existing.regime = regime
+            existing.sync_status = "synced"
+            existing.last_sync_date = datetime.utcnow()
+            existing.updated_by_id = g.current_user.id
+            updated += 1
+        else:
+            # Create
+            patient = Patient(amu_number=amu_number, regime=regime)
+            for field in [
+                "first_name", "last_name", "full_name", "birth_date", "birth_place",
+                "sex", "phone", "email", "address", "citizenship",
+                "is_tns", "branch", "branch_code", "profile", "profile_code",
+                "amu_profile", "member_type",
+                "card_number", "card_type", "insurance_number",
+                "employer_number", "employer_name",
+                "main_insured_name", "main_insured_card_number",
+                "family_id", "relation", "relation_code",
+                "active", "is_deceased", "is_compliant", "state", "state_code",
+                "blood_type", "medical_history", "extra_info",
+            ]:
+                if field in pdata:
+                    _safe_set(patient, field, pdata[field])
+            patient.sync_status = "synced"
+            patient.last_sync_date = datetime.utcnow()
+            patient.publish_status = "published"
+            patient.created_by_id = g.current_user.id
+            patient.published_by_id = g.current_user.id
+            patient.published_at = datetime.utcnow()
+            db.session.add(patient)
+            created += 1
+
+    db.session.commit()
+    _log_audit("import", "patients", 0, {"created": created, "updated": updated, "errors": len(errors)})
+
+    return _resp(data={
+        "created": created,
+        "updated": updated,
+        "errors": errors,
+        "total_processed": created + updated,
+    }, message=f"{created} cree(s), {updated} mis a jour")

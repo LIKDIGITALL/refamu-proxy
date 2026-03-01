@@ -115,10 +115,10 @@ def upsert_medicament(details: dict):
 
     prod = ProduitPharmaceutique.query.filter_by(code=code).first()
     if prod:
-        prod.nom_commercial = info.get("nom_commercial", prod.nom_commercial)
+        prod.nom_commercial = info.get("nom_commercial") or info.get("nom", prod.nom_commercial)
         prod.dci = info.get("dci", prod.dci)
         prod.forme = info.get("forme", prod.forme)
-        prod.type_medicament = info.get("type", prod.type_medicament)
+        prod.type_medicament = info.get("type_medicament") or info.get("type", prod.type_medicament)
         prod.dosage = info.get("dosage", prod.dosage)
         prod.groupe_therapeutique = info.get("groupe_therapeutique", prod.groupe_therapeutique)
         prod.type_emballage = info.get("type_emballage", prod.type_emballage)
@@ -129,10 +129,10 @@ def upsert_medicament(details: dict):
     else:
         prod = ProduitPharmaceutique(
             code=code,
-            nom_commercial=info.get("nom_commercial"),
+            nom_commercial=info.get("nom_commercial") or info.get("nom"),
             dci=info.get("dci"),
             forme=info.get("forme"),
-            type_medicament=info.get("type"),
+            type_medicament=info.get("type_medicament") or info.get("type"),
             dosage=info.get("dosage"),
             groupe_therapeutique=info.get("groupe_therapeutique"),
             type_emballage=info.get("type_emballage"),

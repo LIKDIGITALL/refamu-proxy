@@ -39,6 +39,9 @@ VALID_ROUTES: Dict[str, Tuple[str, str]] = {
     "refamu.fast.prescripteur.specialites":  ("prescripteur", "specialites"),
     "refamu.fast.prescripteur.corps":        ("prescripteur", "corps"),
     "refamu.fast.types-prestataire":         ("types-prestataire", "list"),
+    "refamu.fast.patient.get":               ("patient", "get"),
+    "refamu.fast.patient.regimes":           ("patient", "regimes"),
+    "refamu.fast.patient.card-types":        ("patient", "card_types"),
 
     # ---- NORMAL lane: paginated lists, search, stats, simulation ----
     "refamu.normal.acte.list":               ("acte", "list"),
@@ -53,6 +56,8 @@ VALID_ROUTES: Dict[str, Tuple[str, str]] = {
     "refamu.normal.tns.acte.list":           ("tns_acte", "list"),
     "refamu.normal.tns.produit.list":        ("tns_produit", "list"),
     "refamu.normal.tns.search":              ("tns", "search"),
+    "refamu.normal.patient.list":            ("patient", "list"),
+    "refamu.normal.patient.search":          ("patient", "search"),
 
     # ---- BULK lane: large exports ----
     "refamu.bulk.acte.export":               ("acte", "export"),
@@ -60,6 +65,10 @@ VALID_ROUTES: Dict[str, Tuple[str, str]] = {
     "refamu.bulk.sejour.export":             ("sejour", "export"),
     "refamu.bulk.prestataire.export":        ("prestataire", "export"),
     "refamu.bulk.prescripteur.export":       ("prescripteur", "export"),
+    "refamu.bulk.patient.export":            ("patient", "export"),
+    "refamu.bulk.tns_acte.export":           ("tns_acte", "export"),
+    "refamu.bulk.tns_produit.export":        ("tns_produit", "export"),
+    "refamu.bulk.tns_sejour.export":         ("tns_sejour", "export"),
 }
 
 # Actions that require a "code" param

@@ -204,7 +204,7 @@ function PrestaDetailModal({
         <div className="sticky top-0 bg-white border-b border-gray-200 px-6 py-4 rounded-t-2xl flex items-center justify-between">
           <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
             <Building2 className="w-5 h-5 text-cnss-600" />
-            {prestataire.nom}
+            {prestataire.name}
           </h3>
           <button
             type="button"
@@ -224,24 +224,24 @@ function PrestaDetailModal({
             </div>
             <div>
               <p className="text-xs text-gray-500 uppercase font-medium">Statut</p>
-              <p className="text-sm text-gray-900">{prestataire.statut || '—'}</p>
+              <p className="text-sm text-gray-900">{prestataire.status || '—'}</p>
             </div>
             <div>
               <p className="text-xs text-gray-500 uppercase font-medium">Type</p>
-              <p className="text-sm text-gray-900">{prestataire.type_prestataire || '—'}</p>
+              <p className="text-sm text-gray-900">{prestataire.type || '—'}</p>
             </div>
             <div>
               <p className="text-xs text-gray-500 uppercase font-medium">Région</p>
-              <p className="text-sm text-gray-900">{prestataire.region || '—'}</p>
+              <p className="text-sm text-gray-900">{prestataire.medical_region || '—'}</p>
             </div>
             <div className="col-span-2">
               <p className="text-xs text-gray-500 uppercase font-medium">Téléphone</p>
               <p className="text-sm text-gray-900 flex items-center gap-1.5">
-                {prestataire.telephone ? (
+                {prestataire.phone ? (
                   <>
                     <Phone className="w-3.5 h-3.5 text-green-600" />
-                    <a href={`tel:${prestataire.telephone}`} className="text-cnss-600 hover:underline">
-                      {prestataire.telephone}
+                    <a href={`tel:${prestataire.phone}`} className="text-cnss-600 hover:underline">
+                      {prestataire.phone}
                     </a>
                   </>
                 ) : (
@@ -469,37 +469,37 @@ function PrestatairesPageContent() {
                           {p.code}
                         </td>
                         <td className="px-4 py-3 text-sm text-gray-900 max-w-md">
-                          <div className="line-clamp-2">{p.nom}</div>
+                          <div className="line-clamp-2">{p.name}</div>
                         </td>
                         <td className="px-4 py-3 text-sm text-gray-500 hidden md:table-cell whitespace-nowrap">
-                          {p.type_prestataire ? (
+                          {p.type ? (
                             <span className="inline-block px-2 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700">
-                              {p.type_prestataire}
+                              {p.type}
                             </span>
                           ) : '—'}
                         </td>
                         <td className="px-4 py-3 text-sm text-gray-500 hidden lg:table-cell">
-                          {p.region ? (
+                          {p.medical_region ? (
                             <span className="flex items-center gap-1">
                               <MapPin className="w-3 h-3 text-gray-400" />
-                              {p.region}
+                              {p.medical_region}
                             </span>
                           ) : '—'}
                         </td>
                         <td className="px-4 py-3 text-sm text-gray-500 hidden lg:table-cell whitespace-nowrap">
-                          {p.telephone ? (
+                          {p.phone ? (
                             <span className="flex items-center gap-1">
                               <Phone className="w-3 h-3 text-green-500" />
-                              {p.telephone}
+                              {p.phone}
                             </span>
                           ) : (
                             <span className="text-gray-400">—</span>
                           )}
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
-                          {p.statut ? (
+                          {p.status ? (
                             <span className="inline-block px-2 py-0.5 rounded-full text-xs font-medium bg-green-50 text-green-700">
-                              {p.statut}
+                              {p.status}
                             </span>
                           ) : <span className="text-xs text-gray-400">—</span>}
                         </td>

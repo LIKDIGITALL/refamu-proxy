@@ -238,6 +238,75 @@ class TypePrestataire(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
 
 
+class Patient(db.Model):
+    __tablename__ = "patients"
+
+    id = db.Column(db.Integer, primary_key=True)
+    amu_number = db.Column(db.String(20), unique=True, nullable=False, index=True)
+    first_name = db.Column(db.String(200))
+    last_name = db.Column(db.String(200))
+    full_name = db.Column(db.String(500))
+    birth_date = db.Column(db.Date, nullable=True)
+    birth_place = db.Column(db.String(200))
+    sex = db.Column(db.String(1))
+    phone = db.Column(db.String(50))
+    email = db.Column(db.String(200))
+    address = db.Column(db.Text)
+    citizenship = db.Column(db.String(100), default="TOGO")
+
+    # Classification / Regime
+    regime = db.Column(db.String(20), nullable=False, default="cnss", index=True)
+    is_tns = db.Column(db.Boolean, default=False)
+    branch = db.Column(db.String(100))
+    branch_code = db.Column(db.String(50))
+    profile = db.Column(db.String(100))
+    profile_code = db.Column(db.String(50))
+    amu_profile = db.Column(db.String(100))
+    member_type = db.Column(db.String(50))
+
+    # Carte / Assurance
+    card_number = db.Column(db.String(50))
+    card_type = db.Column(db.String(5))
+    insurance_number = db.Column(db.String(50), index=True)
+    employer_number = db.Column(db.String(50))
+    employer_name = db.Column(db.String(300))
+
+    # Assure principal (pour les ayants droit)
+    main_insured_name = db.Column(db.String(300))
+    main_insured_card_number = db.Column(db.String(50))
+
+    # Famille
+    family_id = db.Column(db.Integer, nullable=True)
+    relation = db.Column(db.String(50))
+    relation_code = db.Column(db.String(20))
+
+    # Statut
+    active = db.Column(db.Boolean, default=True)
+    is_deceased = db.Column(db.Boolean, default=False)
+    is_compliant = db.Column(db.Boolean, default=False)
+    state = db.Column(db.String(50))
+    state_code = db.Column(db.String(20))
+
+    # Medical
+    blood_type = db.Column(db.String(5))
+    medical_history = db.Column(db.Text)
+
+    # Sync
+    sync_status = db.Column(db.String(20), default="pending")
+    last_sync_date = db.Column(db.DateTime, nullable=True)
+
+    # Extra
+    extra_info = db.Column(db.JSON)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+    # Publish workflow + audit
+    publish_status = db.Column(db.String(20), nullable=False, default="published", index=True)
+    created_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    updated_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    published_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    published_at = db.Column(db.DateTime, nullable=True)
+
+
 class ConsumerState(db.Model):
     __tablename__ = "consumer_state"
 

@@ -35,6 +35,7 @@ Author: CNSS/SIAMU Technical Team
 import os
 import re
 import time
+import unicodedata
 import logging
 import hashlib
 from datetime import datetime, timedelta
@@ -294,7 +295,10 @@ class HTMLParser:
     @staticmethod
     def _norm(key):
         key = key.lower().strip()
-        key = re.sub(r"[^a-z0-9àâäéèêëïîôùûüÿçœæ_]+", "_", key)
+        # Strip accents: é→e, è→e, ç→c, etc.
+        key = unicodedata.normalize("NFD", key)
+        key = "".join(c for c in key if unicodedata.category(c) != "Mn")
+        key = re.sub(r"[^a-z0-9_]+", "_", key)
         return key.strip("_")
 
 

@@ -31,9 +31,9 @@ export default function ActeDetailModal({ code, acte: initialActe, onClose }: Pr
     return () => window.removeEventListener('keydown', handler);
   }, [onClose]);
 
-  const libelle = acte?.extra_info?.libellé || acte?.libelle || '—';
-  const statut = acte ? getStatutDisplay(acte.statut) : null;
-  const activeTarifs = acte?.tarifs?.filter((t) => t.active) || [];
+  const libelle = acte?.extra_info?.libellé || acte?.label || '—';
+  const statut = acte ? getStatutDisplay(acte.status) : null;
+  const activeTarifs = acte?.prices?.filter((t) => t.active) || [];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -70,22 +70,22 @@ export default function ActeDetailModal({ code, acte: initialActe, onClose }: Pr
                     <span className={`inline-block px-2 py-0.5 rounded text-xs font-medium ${statut.bg}`}>{statut.label}</span>
                   ) : <p className="text-sm text-gray-500">—</p>}
                 </div>
-                {acte.chapitre && (
+                {acte.category && (
                   <div>
                     <p className="text-xs text-gray-400 mb-1">Chapitre</p>
-                    <p className="text-sm text-gray-700">{acte.chapitre}</p>
+                    <p className="text-sm text-gray-700">{acte.category}</p>
                   </div>
                 )}
-                {acte.titre && (
+                {acte.group && (
                   <div>
                     <p className="text-xs text-gray-400 mb-1">Titre</p>
-                    <p className="text-sm text-gray-700">{acte.titre}</p>
+                    <p className="text-sm text-gray-700">{acte.group}</p>
                   </div>
                 )}
-                {acte.article && (
+                {acte.group_code && (
                   <div>
                     <p className="text-xs text-gray-400 mb-1">Article</p>
-                    <p className="text-sm text-gray-700">{acte.article}</p>
+                    <p className="text-sm text-gray-700">{acte.group_code}</p>
                   </div>
                 )}
               </div>
@@ -110,13 +110,13 @@ export default function ActeDetailModal({ code, acte: initialActe, onClose }: Pr
                           <tr key={t.id} className={i % 2 === 0 ? 'bg-white' : 'bg-gray-50'}>
                             <td className="px-3 py-2">
                               <span className={`inline-block px-2 py-0.5 rounded text-xs font-medium ${tarifColors[i % tarifColors.length]}`}>
-                                {t.type_prestataire || 'Standard'}
+                                {t.level_reference || 'Standard'}
                               </span>
                             </td>
-                            <td className="px-3 py-2 text-right font-medium">{formatAmount(t.base_remboursement)}</td>
-                            <td className="px-3 py-2 text-center">{t.taux_remboursement || '—'}</td>
-                            <td className="px-3 py-2 text-right text-cnss-600">{formatAmount(t.part_inam)}</td>
-                            <td className="px-3 py-2 text-right text-orange-600">{formatAmount(t.part_assure)}</td>
+                            <td className="px-3 py-2 text-right font-medium">{formatAmount(t.base_price)}</td>
+                            <td className="px-3 py-2 text-center">{t.rate || '—'}</td>
+                            <td className="px-3 py-2 text-right text-cnss-600">{formatAmount(t.inam_share)}</td>
+                            <td className="px-3 py-2 text-right text-orange-600">{formatAmount(t.insured_share)}</td>
                           </tr>
                         ))}
                       </tbody>

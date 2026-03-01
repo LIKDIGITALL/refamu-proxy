@@ -13,6 +13,7 @@ import {
   Building2,
   UserCheck,
   FolderTree,
+  UserRound,
 } from 'lucide-react';
 import { useAdminAuth } from './context';
 import { adminList, adminGetPending } from '@/lib/admin-api';
@@ -31,6 +32,7 @@ const modelIcons: Record<string, typeof Stethoscope> = {
   'tns-hospitalisation': BedDouble,
   'tns-produits': Pill,
   'tns-groupes': FolderTree,
+  patients: UserRound,
 };
 
 export default function AdminDashboardPage() {
@@ -70,6 +72,8 @@ export default function AdminDashboardPage() {
   const totalPending = Object.values(pending).reduce((sum, v) => sum + v.count, 0);
   const cnssModels = Object.entries(MODEL_REGISTRY).filter(([, c]) => c.group === 'cnss');
   const tnsModels = Object.entries(MODEL_REGISTRY).filter(([, c]) => c.group === 'tns');
+  const patientsModels = Object.entries(MODEL_REGISTRY).filter(([, c]) => c.group === 'patients');
+  const referentielsModels = Object.entries(MODEL_REGISTRY).filter(([, c]) => c.group === 'referentiels');
 
   return (
     <div className="space-y-6">
@@ -133,6 +137,72 @@ export default function AdminDashboardPage() {
         <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">Données TNS</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {tnsModels.map(([slug, config]) => {
+            const Icon = modelIcons[slug] || Database;
+            const pendingCount = pending[slug]?.count || 0;
+            return (
+              <Link
+                key={slug}
+                href={`/admin/data/${slug}`}
+                className="bg-white rounded-xl border border-gray-200 p-4 hover:shadow-md transition-shadow"
+              >
+                <div className="flex items-center justify-between mb-3">
+                  <div className="w-10 h-10 rounded-lg bg-blue-50 flex items-center justify-center">
+                    <Icon className="w-5 h-5 text-blue-600" />
+                  </div>
+                  {pendingCount > 0 && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700">
+                      {pendingCount} en attente
+                    </span>
+                  )}
+                </div>
+                <p className="text-sm font-medium text-gray-900">{config.labelPlural}</p>
+                <p className="text-2xl font-bold text-gray-900 mt-1">
+                  {loading ? '...' : (counts[slug] ?? 0).toLocaleString('fr-FR')}
+                </p>
+              </Link>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Referentiels (Prestataires, Prescripteurs) */}
+      <div>
+        <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">Referentiels</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {referentielsModels.map(([slug, config]) => {
+            const Icon = modelIcons[slug] || Database;
+            const pendingCount = pending[slug]?.count || 0;
+            return (
+              <Link
+                key={slug}
+                href={`/admin/data/${slug}`}
+                className="bg-white rounded-xl border border-gray-200 p-4 hover:shadow-md transition-shadow"
+              >
+                <div className="flex items-center justify-between mb-3">
+                  <div className="w-10 h-10 rounded-lg bg-blue-50 flex items-center justify-center">
+                    <Icon className="w-5 h-5 text-blue-600" />
+                  </div>
+                  {pendingCount > 0 && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700">
+                      {pendingCount} en attente
+                    </span>
+                  )}
+                </div>
+                <p className="text-sm font-medium text-gray-900">{config.labelPlural}</p>
+                <p className="text-2xl font-bold text-gray-900 mt-1">
+                  {loading ? '...' : (counts[slug] ?? 0).toLocaleString('fr-FR')}
+                </p>
+              </Link>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Patients */}
+      <div>
+        <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">Patients</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {patientsModels.map(([slug, config]) => {
             const Icon = modelIcons[slug] || Database;
             const pendingCount = pending[slug]?.count || 0;
             return (

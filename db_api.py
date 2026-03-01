@@ -11,7 +11,7 @@ from datetime import datetime
 
 from extensions import db
 from decorators import jwt_or_api_key_required, apply_publish_filter
-from models import ActeMedical, ProduitPharmaceutique, Tarif, ConsumerState, SearchLog, SejourHospitalier, Prestataire, Prescripteur, TypePrestataire
+from models import ActeMedical, ProduitPharmaceutique, Tarif, ConsumerState, SearchLog, SejourHospitalier, Prestataire, Prescripteur, TypePrestataire, Patient
 
 db_bp = Blueprint("db_api", __name__, url_prefix="/api/v2/db")
 
@@ -32,29 +32,47 @@ def _resp(data=None, message="OK", error=None, code=200, meta=None):
 def _tarif_to_dict(t):
     return {
         "id": t.id,
-        "entity_type": t.entity_type,
-        "entity_code": t.entity_code,
-        "type_prestataire": t.type_prestataire,
-        "base_remboursement": float(t.base_remboursement) if t.base_remboursement else None,
-        "taux_remboursement": t.taux_remboursement,
-        "part_inam": float(t.part_inam) if t.part_inam else None,
-        "part_assure": float(t.part_assure) if t.part_assure else None,
-        "date_debut": t.date_debut.isoformat() if t.date_debut else None,
-        "date_fin": t.date_fin.isoformat() if t.date_fin else None,
+        "entity_type": t.entity_type or "",
+        "entity_code": t.entity_code or "",
+        "level_reference": t.type_prestataire or "",
+        "base_price": float(t.base_remboursement) if t.base_remboursement else 0.0,
+        "rate": _safe_float(t.taux_remboursement),
+        "inam_share": float(t.part_inam) if t.part_inam else 0.0,
+        "insured_share": float(t.part_assure) if t.part_assure else 0.0,
+        "start_date": t.date_debut.isoformat() if t.date_debut else None,
+        "end_date": t.date_fin.isoformat() if t.date_fin else None,
         "active": t.date_fin is None,
+        "ref_type": "CNSS",
     }
+
+
+def _safe_float(value, default=0.0):
+    """Convert a value to float, handling strings like '80%'."""
+    if value is None:
+        return default
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        cleaned = value.strip().rstrip('%').strip().replace(',', '.').replace(' ', '')
+        if not cleaned:
+            return default
+        try:
+            return float(cleaned)
+        except (ValueError, TypeError):
+            return default
+    return default
 
 
 def _acte_to_dict(a, include_tarifs=True):
     d = {
         "id": a.id,
-        "code": a.code,
-        "libelle": a.libelle,
-        "statut": a.statut,
-        "article": a.article,
-        "chapitre": a.chapitre,
-        "titre": a.titre,
-        "extra_info": a.extra_info,
+        "code": a.code or "",
+        "label": a.libelle or "",
+        "status": a.statut or "",
+        "group_code": a.article or "",
+        "category": a.chapitre or "",
+        "group": a.titre or "",
+        "description": a.extra_info or "",
         "first_seen_at": a.first_seen_at.isoformat() if a.first_seen_at else None,
         "last_seen_at": a.last_seen_at.isoformat() if a.last_seen_at else None,
     }
@@ -62,23 +80,23 @@ def _acte_to_dict(a, include_tarifs=True):
         tarifs = Tarif.query.filter_by(
             entity_type="acte", entity_code=a.code, date_fin=None
         ).all()
-        d["tarifs"] = [_tarif_to_dict(t) for t in tarifs]
+        d["prices"] = [_tarif_to_dict(t) for t in tarifs]
     return d
 
 
 def _produit_to_dict(p, include_tarifs=True):
     d = {
         "id": p.id,
-        "code": p.code,
-        "nom_commercial": p.nom_commercial,
-        "dci": p.dci,
-        "forme": p.forme,
-        "type_medicament": p.type_medicament,
-        "dosage": p.dosage,
-        "groupe_therapeutique": p.groupe_therapeutique,
-        "type_emballage": p.type_emballage,
-        "quantite": p.quantite,
-        "statut": p.statut,
+        "code": p.code or "",
+        "label": p.nom_commercial or p.dci or "",
+        "dci": p.dci or "",
+        "form": p.forme or "",
+        "drug_type": p.type_medicament or "",
+        "dosage": p.dosage or "",
+        "therapeutic_group": p.groupe_therapeutique or "",
+        "packaging": p.type_emballage or "",
+        "quantity": str(p.quantite or ""),
+        "status": p.statut or "",
         "extra_info": p.extra_info,
         "first_seen_at": p.first_seen_at.isoformat() if p.first_seen_at else None,
         "last_seen_at": p.last_seen_at.isoformat() if p.last_seen_at else None,
@@ -87,7 +105,7 @@ def _produit_to_dict(p, include_tarifs=True):
         tarifs = Tarif.query.filter_by(
             entity_type="medicament", entity_code=p.code, date_fin=None
         ).all()
-        d["tarifs"] = [_tarif_to_dict(t) for t in tarifs]
+        d["prices"] = [_tarif_to_dict(t) for t in tarifs]
     return d
 
 
@@ -103,6 +121,7 @@ def stats():
     sejours_count = apply_publish_filter(SejourHospitalier.query, SejourHospitalier).count()
     prestataires_count = apply_publish_filter(Prestataire.query, Prestataire).count()
     prescripteurs_count = apply_publish_filter(Prescripteur.query, Prescripteur).count()
+    patients_count = apply_publish_filter(Patient.query, Patient).count()
     tarifs_count = Tarif.query.filter_by(date_fin=None).count()
     tarifs_history = Tarif.query.count()
     searches_count = SearchLog.query.count()
@@ -130,6 +149,7 @@ def stats():
         "sejours_count": sejours_count,
         "prestataires_count": prestataires_count,
         "prescripteurs_count": prescripteurs_count,
+        "patients_count": patients_count,
         "tarifs_active": tarifs_count,
         "tarifs_total": tarifs_history,
         "searches_count": searches_count,
@@ -183,7 +203,7 @@ def list_actes():
                 entity_type="acte", entity_code=a.code,
                 type_prestataire=type_prestataire, date_fin=None
             ).all()
-            d["tarifs"] = [_tarif_to_dict(t) for t in tarifs]
+            d["prices"] = [_tarif_to_dict(t) for t in tarifs]
         return d
 
     return _resp(
@@ -249,7 +269,7 @@ def get_acte(code):
     all_tarifs = Tarif.query.filter_by(
         entity_type="acte", entity_code=acte.code
     ).order_by(Tarif.date_debut.desc()).all()
-    d["tarifs"] = [_tarif_to_dict(t) for t in all_tarifs]
+    d["prices"] = [_tarif_to_dict(t) for t in all_tarifs]
     return _resp(data=d)
 
 
@@ -374,7 +394,7 @@ def get_produit(code):
     all_tarifs = Tarif.query.filter_by(
         entity_type="medicament", entity_code=prod.code
     ).order_by(Tarif.date_debut.desc()).all()
-    d["tarifs"] = [_tarif_to_dict(t) for t in all_tarifs]
+    d["prices"] = [_tarif_to_dict(t) for t in all_tarifs]
     return _resp(data=d)
 
 
@@ -385,13 +405,14 @@ def get_produit(code):
 def _sejour_to_dict(s):
     return {
         "id": s.id,
-        "type_prestataire": s.type_prestataire,
-        "salle_hospitalisation": s.salle_hospitalisation,
-        "libelle_duree_sejour": s.libelle_duree_sejour,
-        "jour_debut": s.jour_debut,
-        "jour_fin": s.jour_fin,
-        "base_remboursement": float(s.base_remboursement) if s.base_remboursement else 0,
-        "taux_prise_en_charge": float(s.taux_prise_en_charge) if s.taux_prise_en_charge else 0,
+        "level_reference": s.type_prestataire or "",
+        "room_type": s.salle_hospitalisation or "",
+        "duration_name": s.libelle_duree_sejour or "",
+        "duration_min": s.jour_debut or 0,
+        "duration_max": s.jour_fin or 0,
+        "base_price": float(s.base_remboursement) if s.base_remboursement else 0.0,
+        "rate": float(s.taux_prise_en_charge) if s.taux_prise_en_charge else 0.0,
+        "ref_type": "CNSS",
     }
 
 
@@ -497,13 +518,13 @@ def export_sejours():
 def _prestataire_to_dict(p):
     return {
         "id": p.id,
-        "code": p.code,
-        "nom": p.nom,
-        "type_prestataire": p.type_prestataire,
-        "region": p.region,
-        "statut": p.statut,
-        "telephone": p.telephone,
-        "extra_info": p.extra_info,
+        "code": p.code or "",
+        "name": p.nom or "",
+        "type": p.type_prestataire or "",
+        "medical_region": p.region or "",
+        "status": p.statut or "",
+        "phone": p.telephone or "",
+        "description": p.extra_info or "",
         "first_seen_at": p.first_seen_at.isoformat() if p.first_seen_at else None,
         "last_seen_at": p.last_seen_at.isoformat() if p.last_seen_at else None,
     }
@@ -638,7 +659,7 @@ def tarifs_history(entity_type, entity_code):
     return _resp(data={
         "entity_type": entity_type,
         "entity_code": entity_code,
-        "tarifs": [_tarif_to_dict(t) for t in tarifs],
+        "prices": [_tarif_to_dict(t) for t in tarifs],
         "count": len(tarifs),
     })
 
@@ -809,15 +830,24 @@ def db_search():
         Prescripteur.specialite.ilike(f"%{q}%"),
     )).limit(limit).all()
 
+    patients = apply_publish_filter(Patient.query, Patient).filter(or_(
+        Patient.amu_number.ilike(f"%{q}%"),
+        Patient.first_name.ilike(f"%{q}%"),
+        Patient.last_name.ilike(f"%{q}%"),
+        Patient.insurance_number.ilike(f"%{q}%"),
+    )).limit(limit).all()
+
     return _resp(data={
         "actes": [_acte_to_dict(a) for a in actes],
         "produits": [_produit_to_dict(p) for p in produits],
         "prestataires": [_prestataire_to_dict(p) for p in prestataires],
         "prescripteurs": [_prescripteur_to_dict(p) for p in prescripteurs],
+        "patients": [_patient_to_dict(p) for p in patients],
         "actes_count": len(actes),
         "produits_count": len(produits),
         "prestataires_count": len(prestataires),
         "prescripteurs_count": len(prescripteurs),
+        "patients_count": len(patients),
     })
 
 
@@ -828,16 +858,16 @@ def db_search():
 def _prescripteur_to_dict(p):
     return {
         "id": p.id,
-        "code": p.code,
-        "nom": p.nom,
-        "prenom": p.prenom,
-        "specialite": p.specialite,
-        "corps": p.corps,
-        "telephone": p.telephone,
-        "telephone2": p.telephone2,
-        "email": p.email,
-        "adresse": p.adresse,
-        "statut": p.statut,
+        "code": p.code or "",
+        "last_name": p.nom or "",
+        "first_name": p.prenom or "",
+        "speciality": p.specialite or "",
+        "category": p.corps or "",
+        "phone": p.telephone or "",
+        "phone_2": p.telephone2 or "",
+        "email": p.email or "",
+        "address": p.adresse or "",
+        "status": str(p.statut or "0"),
     }
 
 
@@ -924,3 +954,150 @@ def prescripteurs_corps():
         Prescripteur.publish_status == "published",
     ).distinct().order_by(Prescripteur.corps).all()
     return _resp(data=[r[0] for r in rows if r[0]])
+
+
+# ---------------------------------------------------------------------------
+# Patients
+# ---------------------------------------------------------------------------
+
+def _patient_to_dict(p):
+    return {
+        "id": p.id,
+        "amu_number": p.amu_number,
+        "first_name": p.first_name,
+        "last_name": p.last_name,
+        "full_name": p.full_name,
+        "birth_date": p.birth_date.isoformat() if p.birth_date else None,
+        "birth_place": p.birth_place,
+        "sex": p.sex,
+        "phone": p.phone,
+        "email": p.email,
+        "address": p.address,
+        "citizenship": p.citizenship,
+        "regime": p.regime,
+        "is_tns": p.is_tns,
+        "branch": p.branch,
+        "branch_code": p.branch_code,
+        "profile": p.profile,
+        "profile_code": p.profile_code,
+        "amu_profile": p.amu_profile,
+        "member_type": p.member_type,
+        "card_number": p.card_number,
+        "card_type": p.card_type,
+        "insurance_number": p.insurance_number,
+        "employer_number": p.employer_number,
+        "employer_name": p.employer_name,
+        "main_insured_name": p.main_insured_name,
+        "main_insured_card_number": p.main_insured_card_number,
+        "family_id": p.family_id,
+        "relation": p.relation,
+        "relation_code": p.relation_code,
+        "active": p.active,
+        "is_deceased": p.is_deceased,
+        "is_compliant": p.is_compliant,
+        "state": p.state,
+        "state_code": p.state_code,
+        "blood_type": p.blood_type,
+        "medical_history": p.medical_history,
+        "sync_status": p.sync_status,
+        "last_sync_date": p.last_sync_date.isoformat() if p.last_sync_date else None,
+        "extra_info": p.extra_info,
+        "created_at": p.created_at.isoformat() if p.created_at else None,
+    }
+
+
+@db_bp.route("/patients", methods=["GET"])
+@jwt_or_api_key_required
+def list_patients():
+    page = max(1, int(request.args.get("page", 1)))
+    page_size = min(100, max(1, int(request.args.get("page_size", 20))))
+    search = request.args.get("search", "").strip()
+    regime = request.args.get("regime", "").strip()
+    card_type = request.args.get("card_type", "").strip()
+    sex = request.args.get("sex", "").strip()
+    active_filter = request.args.get("active", "").strip()
+
+    q = apply_publish_filter(Patient.query, Patient)
+
+    if search:
+        q = q.filter(or_(
+            Patient.amu_number.ilike(f"%{search}%"),
+            Patient.first_name.ilike(f"%{search}%"),
+            Patient.last_name.ilike(f"%{search}%"),
+            Patient.insurance_number.ilike(f"%{search}%"),
+            Patient.card_number.ilike(f"%{search}%"),
+        ))
+    if regime:
+        q = q.filter(Patient.regime == regime)
+    if card_type:
+        q = q.filter(Patient.card_type == card_type)
+    if sex:
+        q = q.filter(Patient.sex == sex)
+    if active_filter:
+        q = q.filter(Patient.active == (active_filter.lower() == "true"))
+
+    q = q.order_by(Patient.regime, Patient.last_name, Patient.first_name)
+    total = q.count()
+    items = q.offset((page - 1) * page_size).limit(page_size).all()
+
+    return _resp(
+        data={
+            "items": [_patient_to_dict(p) for p in items],
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": max(1, (total + page_size - 1) // page_size),
+        },
+        message=f"{total} patient(s) trouve(s)",
+    )
+
+
+@db_bp.route("/patients/regimes", methods=["GET"])
+@jwt_or_api_key_required
+def patients_regimes():
+    rows = db.session.query(Patient.regime).filter(
+        Patient.regime.isnot(None),
+        Patient.regime != "",
+        Patient.publish_status == "published",
+    ).distinct().order_by(Patient.regime).all()
+    return _resp(data=[r[0] for r in rows])
+
+
+@db_bp.route("/patients/card-types", methods=["GET"])
+@jwt_or_api_key_required
+def patients_card_types():
+    rows = db.session.query(Patient.card_type).filter(
+        Patient.card_type.isnot(None),
+        Patient.card_type != "",
+        Patient.publish_status == "published",
+    ).distinct().order_by(Patient.card_type).all()
+    return _resp(data=[r[0] for r in rows])
+
+
+@db_bp.route("/patients/export", methods=["GET"])
+@jwt_or_api_key_required
+def export_patients():
+    page = max(1, request.args.get("page", 1, type=int))
+    page_size = min(5000, max(1, request.args.get("page_size", 1000, type=int)))
+
+    q = Patient.query.filter_by(publish_status="published").order_by(
+        Patient.regime, Patient.last_name, Patient.first_name
+    )
+    total = q.count()
+    items = q.offset((page - 1) * page_size).limit(page_size).all()
+
+    return _resp(data={
+        "items": [_patient_to_dict(p) for p in items],
+        "total": total, "page": page, "page_size": page_size,
+        "total_pages": max(1, (total + page_size - 1) // page_size),
+    })
+
+
+@db_bp.route("/patients/<string:amu_number>", methods=["GET"])
+@jwt_or_api_key_required
+def get_patient(amu_number):
+    q = apply_publish_filter(Patient.query, Patient)
+    patient = q.filter_by(amu_number=amu_number.strip()).first()
+    if not patient:
+        return _resp(error="Patient non trouve", code=404)
+    return _resp(data=_patient_to_dict(patient))

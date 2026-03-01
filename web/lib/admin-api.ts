@@ -331,7 +331,8 @@ export async function adminRevokeApiKey(
 
 export async function adminFetchOptions(endpoint: string): Promise<string[]> {
   const res = await adminApi.get<ApiResponse<unknown[]>>(endpoint);
-  const data = res.data.data;
+  const data = res.data?.data;
+  if (!Array.isArray(data)) return [];
   // Handle both string[] and {nom: string, ...}[] responses
   if (data.length > 0 && typeof data[0] === 'object' && data[0] !== null && 'nom' in data[0]) {
     return (data as { nom: string }[]).map((item) => item.nom);
@@ -348,9 +349,9 @@ export async function adminGetTarifHistory(
   entityCode: string
 ): Promise<Record<string, unknown>[]> {
   const res = await adminApi.get<
-    ApiResponse<{ tarifs: Record<string, unknown>[]; count: number }>
+    ApiResponse<{ prices: Record<string, unknown>[]; count: number }>
   >(`/api/v2/db/tarifs/history/${entityType}/${encodeURIComponent(entityCode)}`);
-  return res.data.data.tarifs;
+  return res.data.data.prices;
 }
 
 // ---------------------------------------------------------------------------

@@ -99,39 +99,39 @@ function groupBySalle(
   sejours: SejourHospitalier[],
   activeSalle: string
 ): SalleGroup | null {
-  const filtered = sejours.filter((s) => s.salle_hospitalisation === activeSalle);
+  const filtered = sejours.filter((s) => s.room_type === activeSalle);
   if (filtered.length === 0) return null;
 
   // Collect unique providers
   const providerSet = new Set<string>();
   for (const s of filtered) {
-    providerSet.add(s.type_prestataire);
+    providerSet.add(s.level_reference);
   }
   const providers = [...providerSet].sort();
 
   // Get taux (should be consistent across all for this salle)
   let taux: number | null = null;
   for (const s of filtered) {
-    if (s.taux_prise_en_charge > 0) {
-      taux = s.taux_prise_en_charge;
+    if (s.rate > 0) {
+      taux = s.rate;
       break;
     }
   }
 
-  // Build period rows sorted by jour_debut
+  // Build period rows sorted by duration_min
   const periodMap = new Map<string, PeriodRow>();
-  const sorted = [...filtered].sort((a, b) => a.jour_debut - b.jour_debut);
+  const sorted = [...filtered].sort((a, b) => a.duration_min - b.duration_min);
 
   for (const s of sorted) {
-    const key = s.libelle_duree_sejour;
+    const key = s.duration_name;
     if (!periodMap.has(key)) {
       periodMap.set(key, {
-        label: s.libelle_duree_sejour,
-        jourDebut: s.jour_debut,
+        label: s.duration_name,
+        jourDebut: s.duration_min,
         tarifs: {},
       });
     }
-    periodMap.get(key)!.tarifs[s.type_prestataire] = s.base_remboursement;
+    periodMap.get(key)!.tarifs[s.level_reference] = s.base_price;
   }
 
   const periods = [...periodMap.values()].sort((a, b) => a.jourDebut - b.jourDebut);
@@ -180,7 +180,7 @@ export default function SejoursPage() {
   // Filter by global prestataire if set
   const filteredSejours = useMemo(
     () => globalPrestataire
-      ? allSejours.filter((s) => s.type_prestataire === globalPrestataire)
+      ? allSejours.filter((s) => s.level_reference === globalPrestataire)
       : allSejours,
     [allSejours, globalPrestataire]
   );

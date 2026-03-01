@@ -16,7 +16,6 @@ import {
 import { getModelConfig } from '@/lib/admin-model-registry';
 import { adminList, adminDelete, adminPublish, adminReject, adminFetchOptions } from '@/lib/admin-api';
 import { useAdminAuth } from '../../context';
-import AdminFormModal from '../../components/AdminFormModal';
 import AdminConfirmDialog from '../../components/AdminConfirmDialog';
 
 // ---------------------------------------------------------------------------
@@ -68,9 +67,6 @@ export default function AdminDataModelPage() {
       ? searchParams.get('filter_value') || ''
       : ''
   );
-
-  // Modal state (create only)
-  const [formOpen, setFormOpen] = useState(false);
 
   // Confirm dialog state
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -159,10 +155,6 @@ export default function AdminDataModelPage() {
     }
   };
 
-  const openCreate = () => {
-    setFormOpen(true);
-  };
-
   const hasCategories = config.categoryField && categories.length > 0;
 
   return (
@@ -175,7 +167,7 @@ export default function AdminDataModelPage() {
         </div>
         <button
           type="button"
-          onClick={openCreate}
+          onClick={() => router.push(`/admin/data/${modelSlug}/new`)}
           className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-semibold hover:bg-blue-700 transition-colors"
         >
           <Plus className="w-4 h-4" />
@@ -366,16 +358,6 @@ export default function AdminDataModelPage() {
           </div>
         )}
       </div>
-
-      {/* Form Modal (create only) */}
-      <AdminFormModal
-        open={formOpen}
-        onClose={() => setFormOpen(false)}
-        onSaved={fetchData}
-        modelSlug={modelSlug}
-        modelLabel={config.label}
-        fields={config.formFields}
-      />
 
       {/* Confirm Dialog */}
       <AdminConfirmDialog

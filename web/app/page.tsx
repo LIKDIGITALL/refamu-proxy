@@ -279,13 +279,13 @@ export default function HomePage() {
                             <div className="flex items-center justify-between">
                               <div>
                                 <span className="font-mono text-sm text-cnss-600 mr-2">{a.code}</span>
-                                <span className="text-base text-gray-900">{a.extra_info?.libellé || a.libelle || '—'}</span>
+                                <span className="text-base text-gray-900">{a.extra_info?.libellé || a.label || '—'}</span>
                               </div>
-                              {a.tarifs?.[0] && (
-                                <span className="ml-auto text-xs font-medium text-cnss-600 whitespace-nowrap">{formatAmount(a.tarifs[0].base_remboursement)}</span>
+                              {a.prices?.[0] && (
+                                <span className="ml-auto text-xs font-medium text-cnss-600 whitespace-nowrap">{formatAmount(a.prices[0].base_price)}</span>
                               )}
                             </div>
-                            {a.chapitre && <p className="text-xs text-gray-500 mt-0.5">{a.chapitre}</p>}
+                            {a.category && <p className="text-xs text-gray-500 mt-0.5">{a.category}</p>}
                           </Link>
                         ))}
                       </div>
@@ -305,10 +305,10 @@ export default function HomePage() {
                             <div className="flex items-center justify-between">
                               <div>
                                 <span className="font-mono text-sm text-cnss-600 mr-2">{p.code}</span>
-                                <span className="text-base text-gray-900">{p.nom_commercial || '—'}</span>
+                                <span className="text-base text-gray-900">{p.label || '—'}</span>
                               </div>
                             </div>
-                            {p.dci && <p className="text-xs text-gray-500 mt-0.5">{p.dci} · {p.forme}</p>}
+                            {p.dci && <p className="text-xs text-gray-500 mt-0.5">{p.dci} · {p.form}</p>}
                           </Link>
                         ))}
                       </div>
@@ -328,13 +328,13 @@ export default function HomePage() {
                             <div className="flex items-center justify-between">
                               <div>
                                 <span className="font-mono text-sm text-cnss-600 mr-2">{p.code}</span>
-                                <span className="text-base text-gray-900">{p.nom}</span>
+                                <span className="text-base text-gray-900">{p.name}</span>
                               </div>
-                              {p.type_prestataire && (
-                                <span className="ml-auto text-xs font-medium text-amber-600 whitespace-nowrap">{p.type_prestataire}</span>
+                              {p.type && (
+                                <span className="ml-auto text-xs font-medium text-amber-600 whitespace-nowrap">{p.type}</span>
                               )}
                             </div>
-                            {p.region && <p className="text-xs text-gray-500 mt-0.5">{p.region}</p>}
+                            {p.medical_region && <p className="text-xs text-gray-500 mt-0.5">{p.medical_region}</p>}
                           </Link>
                         ))}
                       </div>

@@ -68,12 +68,23 @@ class RequestHandler:
             ("tns_produit", "list"):         lambda p: self.dp.tns_list_produits(p),
             ("tns", "search"):               lambda p: self.dp.tns_search(p),
 
+            # ---- FAST/NORMAL: Patients ----
+            ("patient", "get"):              lambda p: self.dp.get_patient(p),
+            ("patient", "regimes"):          lambda p: self.dp.patient_regimes(),
+            ("patient", "card_types"):       lambda p: self.dp.patient_card_types(),
+            ("patient", "list"):             lambda p: self.dp.list_patients(p),
+            ("patient", "search"):           lambda p: self.dp.search_patients(p),
+
             # ---- BULK: exports ----
             ("acte", "export"):              lambda p: self.dp.export_actes(p),
             ("produit", "export"):           lambda p: self.dp.export_produits(p),
             ("sejour", "export"):            lambda p: self.dp.export_sejours(p),
             ("prestataire", "export"):       lambda p: self.dp.export_prestataires(p),
             ("prescripteur", "export"):      lambda p: self.dp.export_prescripteurs(p),
+            ("patient", "export"):           lambda p: self.dp.export_patients(p),
+            ("tns_acte", "export"):          lambda p: self.dp.export_tns_actes(p),
+            ("tns_produit", "export"):       lambda p: self.dp.export_tns_produits(p),
+            ("tns_sejour", "export"):        lambda p: self.dp.export_tns_sejours(p),
         }
 
     async def handle(self, routing_key: str, body: dict) -> dict:

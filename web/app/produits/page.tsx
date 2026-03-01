@@ -368,7 +368,7 @@ export default function ProduitsPage() {
                   </thead>
                   <tbody className="divide-y divide-gray-200">
                     {data.items.map((produit) => {
-                      const s = getStatutDisplay(produit.statut);
+                      const s = getStatutDisplay(produit.status);
                       return (
                         <tr
                           key={produit.code}
@@ -379,13 +379,13 @@ export default function ProduitsPage() {
                             {produit.code}
                           </td>
                           <td className="px-4 py-3 text-sm text-gray-900 max-w-[200px]">
-                            <div className="line-clamp-2">{produit.nom_commercial || '—'}</div>
+                            <div className="line-clamp-2">{produit.label || '—'}</div>
                           </td>
                           <td className="px-4 py-3 text-sm text-gray-500 hidden md:table-cell max-w-[150px] truncate">
                             {produit.dci || '—'}
                           </td>
                           <td className="px-4 py-3 text-sm text-gray-500 hidden lg:table-cell">
-                            {produit.forme || '—'}
+                            {produit.form || '—'}
                           </td>
                           <td className="px-4 py-3 text-sm text-gray-500 hidden lg:table-cell">
                             {produit.dosage || '—'}

@@ -22,6 +22,7 @@ import {
   ChevronDown,
   ChevronRight,
   Activity,
+  UserRound,
 } from 'lucide-react';
 import { useAdminAuth } from './context';
 import { getModelsByGroup } from '@/lib/admin-model-registry';
@@ -32,6 +33,8 @@ import { getModelsByGroup } from '@/lib/admin-model-registry';
 
 const cnssModels = getModelsByGroup('cnss');
 const tnsModels = getModelsByGroup('tns');
+const patientsModels = getModelsByGroup('patients');
+const referentielsModels = getModelsByGroup('referentiels');
 
 const modelIcons: Record<string, typeof Stethoscope> = {
   actes: Stethoscope,
@@ -46,6 +49,7 @@ const modelIcons: Record<string, typeof Stethoscope> = {
   'tns-hospitalisation': BedDouble,
   'tns-produits': Pill,
   'tns-groupes': FolderTree,
+  patients: UserRound,
 };
 
 // ---------------------------------------------------------------------------
@@ -55,8 +59,9 @@ const modelIcons: Record<string, typeof Stethoscope> = {
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
   const { user, hasRole } = useAdminAuth();
-  const [cnssOpen, setCnssOpen] = useState(pathname.includes('/admin/data/') && !pathname.includes('tns'));
+  const [cnssOpen, setCnssOpen] = useState(pathname.includes('/admin/data/') && !pathname.includes('tns') && !pathname.includes('patients'));
   const [tnsOpen, setTnsOpen] = useState(pathname.includes('/admin/data/tns'));
+  const [patientsOpen, setPatientsOpen] = useState(pathname.includes('/admin/data/patients'));
 
   const isActive = (href: string) => pathname === href;
   const isGroupActive = (group: string) =>
@@ -147,6 +152,44 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             })}
           </div>
         )}
+
+        {/* Patients group */}
+        <button
+          type="button"
+          onClick={() => setPatientsOpen(!patientsOpen)}
+          className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+            pathname.includes('/admin/data/patients') ? 'text-blue-700' : 'text-gray-600 hover:bg-gray-100'
+          }`}
+        >
+          <span>Patients</span>
+          {patientsOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+        </button>
+        {patientsOpen && (
+          <div className="ml-2 space-y-0.5">
+            {patientsModels.map((m) => {
+              const Icon = modelIcons[m.slug] || UserRound;
+              const href = `/admin/data/${m.slug}`;
+              return (
+                <Link key={m.slug} href={href} className={linkClass(href)} onClick={onNavigate}>
+                  <Icon className="w-4 h-4" />
+                  {m.labelPlural}
+                </Link>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Referentiels (root level) */}
+        {referentielsModels.map((m) => {
+          const Icon = modelIcons[m.slug] || FolderTree;
+          const href = `/admin/data/${m.slug}`;
+          return (
+            <Link key={m.slug} href={href} className={linkClass(href)} onClick={onNavigate}>
+              <Icon className="w-4 h-4" />
+              {m.labelPlural}
+            </Link>
+          );
+        })}
 
         {/* Separator */}
         <div className="h-px bg-gray-200 my-2" />
