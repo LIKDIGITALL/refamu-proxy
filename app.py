@@ -541,6 +541,14 @@ def create_app():
     from tns.import_tns import register_cli as tns_register_cli
     tns_register_cli(app)
 
+    # Backup & Restore
+    from backup_restore import backup_bp, register_backup_cli, start_backup_scheduler
+    app.register_blueprint(backup_bp)
+    register_backup_cli(app)
+    # Start auto-backup scheduler (only in non-CLI context)
+    if os.getenv("FLASK_RUN_FROM_CLI") != "true":
+        start_backup_scheduler(app)
+
     # ------------------------------------------------------------------
     # Route factory
     # ------------------------------------------------------------------

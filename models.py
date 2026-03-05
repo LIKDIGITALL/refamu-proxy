@@ -186,11 +186,24 @@ class Prestataire(db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     code = db.Column(db.String(50), unique=True, nullable=False, index=True)
+    reference = db.Column(db.String(50), nullable=True)
     nom = db.Column(db.String(500), nullable=False)
     type_prestataire = db.Column(db.String(200), nullable=True)
+    secteur = db.Column(db.String(100), nullable=True)
+    niveau_soins = db.Column(db.String(200), nullable=True)
     region = db.Column(db.String(200), nullable=True)
+    district_sanitaire = db.Column(db.String(200), nullable=True)
     statut = db.Column(db.String(100), nullable=True)
+    actif = db.Column(db.Boolean, default=True, nullable=False)
+    can_do_polyvalent_rea = db.Column(db.Boolean, default=False, nullable=False)
     telephone = db.Column(db.String(100), nullable=True)
+    email = db.Column(db.String(200), nullable=True)
+    adresse = db.Column(db.Text, nullable=True)
+    numero_employeur = db.Column(db.String(100), nullable=True)
+    banque = db.Column(db.String(200), nullable=True)
+    numero_compte = db.Column(db.String(100), nullable=True)
+    agence_code = db.Column(db.String(50), nullable=True)
+    agence_nom = db.Column(db.String(200), nullable=True)
     extra_info = db.Column(db.JSON)
     first_seen_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
     last_seen_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
@@ -305,6 +318,21 @@ class Patient(db.Model):
     updated_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
     published_by_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
     published_at = db.Column(db.DateTime, nullable=True)
+
+
+class Subscriber(db.Model):
+    __tablename__ = "subscribers"
+
+    id = db.Column(db.Integer, primary_key=True)
+    reply_exchange = db.Column(db.String(255), nullable=False, index=True)
+    entity_type = db.Column(db.String(100), nullable=False)
+    registered_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    last_notified_at = db.Column(db.DateTime, nullable=True)
+    active = db.Column(db.Boolean, default=True, nullable=False)
+
+    __table_args__ = (
+        db.UniqueConstraint("reply_exchange", "entity_type", name="uq_subscriber_exchange_entity"),
+    )
 
 
 class ConsumerState(db.Model):

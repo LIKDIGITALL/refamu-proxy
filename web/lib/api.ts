@@ -202,6 +202,21 @@ export async function getPrestatairesStatuts() {
   return res.data.data;
 }
 
+export async function getPrestatairesDistrictsSanitaires() {
+  const res = await api.get<ApiResponse<string[]>>('/api/v2/db/prestataires/districts');
+  return res.data.data;
+}
+
+export async function getPrestatairesNiveaux() {
+  const res = await api.get<ApiResponse<{ nom: string; level: number }[]>>('/api/v2/db/types-prestataire');
+  return res.data.data.map((t) => t.nom);
+}
+
+export async function getPrestatairesSecteursExercice() {
+  const res = await api.get<ApiResponse<string[]>>('/api/v2/db/prestataires/secteurs');
+  return res.data.data;
+}
+
 export async function dbSearch(q: string, limit = 10) {
   const res = await api.get<ApiResponse<Record<string, unknown>>>('/api/v2/db/search', { params: { q, limit } });
   return res.data.data;

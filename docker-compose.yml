@@ -1,10 +1,8 @@
-version: "3.8"
-
 services:
   # ---------- PostgreSQL ----------
-  postgres:
+  refamu-postgres:
     image: postgres:16-alpine
-    container_name: prestaplus-db
+    container_name: refamu-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: prestaplus
@@ -21,21 +19,21 @@ services:
       retries: 5
 
   # ---------- Web API ----------
-  prestaplus-proxy:
-    # image: liksoft/refamu-cnss-proxy:latest
+  refamu-proxy:
     build: .
-    container_name: prestaplus-proxy
+    image: liksoft/refamu-api:latest
+    container_name: refamu-proxy
     restart: unless-stopped
     ports:
       - "5001:5001"
     depends_on:
-      postgres:
+      refamu-postgres:
         condition: service_healthy
     environment:
       # PrestaPlus target
       - PRESTAPLUS_BASE_URL=https://prestaplus.inam.tg
       # Database
-      - DATABASE_URL=postgresql://prestaplus:prestaplus@postgres:5432/prestaplus
+      - DATABASE_URL=postgresql://prestaplus:prestaplus@refamu-postgres:5432/prestaplus
       # JWT — CHANGE IN PRODUCTION
       - JWT_SECRET_KEY=change-me-in-production
       - JWT_ACCESS_TOKEN_EXPIRES=3600
@@ -58,6 +56,12 @@ services:
       # Default API admin user (created on first boot)
       - API_ADMIN_USER=admin
       - API_ADMIN_PASSWORD=password123
+      # Publisher service URL for notifications
+      - PUBLISHER_URL=http://refamu-rmq-publisher:8080
+      # Master password for backup/restore (CHANGE IN PRODUCTION)
+      - MASTER_PASSWORD=${MASTER_PASSWORD:-refamu-master-2026}
+    volumes:
+      - backups:/app/backups
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5001/api/v1/health')\""]
       interval: 15s
@@ -66,21 +70,21 @@ services:
       start_period: 15s
 
   # ---------- Consumer (crawler) ----------
-  prestaplus-consumer:
-    # image: liksoft/refamu-cnss-proxy:latest
+  refamu-consumer:
     build: .
-    container_name: prestaplus-consumer
+    image: liksoft/refamu-api:latest
+    container_name: refamu-consumer
     restart: unless-stopped
     depends_on:
-      postgres:
+      refamu-postgres:
         condition: service_healthy
-      prestaplus-proxy:
+      refamu-proxy:
         condition: service_started
     entrypoint: ["python", "consumer.py"]
     command: []
     environment:
       - PRESTAPLUS_BASE_URL=https://prestaplus.inam.tg
-      - DATABASE_URL=postgresql://prestaplus:prestaplus@postgres:5432/prestaplus
+      - DATABASE_URL=postgresql://prestaplus:prestaplus@refamu-postgres:5432/prestaplus
       - JWT_SECRET_KEY=change-me-in-production
       - CONSUMER_INTERVAL_SECONDS=30
       - CONSUMER_BATCH_SIZE=50
@@ -89,31 +93,54 @@ services:
       - FLASK_APP=app.py
 
   # ---------- Next.js Web App ----------
-  prestaplus-web:
-    # image: liksoft/refamu-cnss-web:latest
+  refamu-web:
     build: ./web
-    container_name: prestaplus-web
+    image: liksoft/refamu-web:latest
+    container_name: refamu-web
     restart: unless-stopped
     ports:
       - "3200:3000"
     depends_on:
-      prestaplus-proxy:
+      refamu-proxy:
         condition: service_healthy
     environment:
-      - NEXT_PUBLIC_API_URL=http://prestaplus-proxy:5001
+      - NEXT_PUBLIC_API_URL=http://refamu-proxy:5001
       - MQ_CONSUMER_URL=http://refamu-rmq-consumer:8081
       - NEXT_PUBLIC_API_USER=admin
       - NEXT_PUBLIC_API_PASSWORD=password123
+
+  # ---------- RabbitMQ Publisher (notification dispatch) ----------
+  refamu-rmq-publisher:
+    build:
+      context: .
+      dockerfile: Dockerfile.publisher
+    image: liksoft/refamu-publisher:latest
+    container_name: refamu-rmq-publisher
+    restart: unless-stopped
+    depends_on:
+      refamu-postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8080/health')\""]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
 
   # ---------- RabbitMQ Consumer (request/reply) ----------
   refamu-rmq-consumer:
     build:
       context: .
       dockerfile: Dockerfile.consumer
+    image: liksoft/refamu-consumer:latest
     container_name: refamu-rmq-consumer
     restart: unless-stopped
     depends_on:
-      postgres:
+      refamu-postgres:
         condition: service_healthy
     env_file:
       - .env
@@ -128,3 +155,4 @@ services:
 
 volumes:
   pgdata:
+  backups:

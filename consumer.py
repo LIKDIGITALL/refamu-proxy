@@ -314,19 +314,48 @@ def upsert_prestataire(data: dict):
     if prest:
         prest.nom = data.get("nom", prest.nom)
         prest.type_prestataire = data.get("type_prestataire", prest.type_prestataire)
+        prest.secteur = data.get("secteur", prest.secteur)
+        prest.niveau_soins = data.get("niveau_soins", prest.niveau_soins)
         prest.region = data.get("region", prest.region)
+        prest.district_sanitaire = data.get("district_sanitaire", prest.district_sanitaire)
         prest.statut = data.get("statut", prest.statut)
+        if "actif" in data:
+            prest.actif = data["actif"]
+        if "can_do_polyvalent_rea" in data:
+            prest.can_do_polyvalent_rea = data["can_do_polyvalent_rea"]
         prest.telephone = data.get("telephone", prest.telephone)
+        prest.email = data.get("email", prest.email)
+        prest.adresse = data.get("adresse", prest.adresse)
+        prest.numero_employeur = data.get("numero_employeur", prest.numero_employeur)
+        prest.banque = data.get("banque", prest.banque)
+        prest.numero_compte = data.get("numero_compte", prest.numero_compte)
+        prest.agence_code = data.get("agence_code", prest.agence_code)
+        prest.agence_nom = data.get("agence_nom", prest.agence_nom)
+        if "reference" in data:
+            prest.reference = data["reference"]
         prest.extra_info = data
         prest.last_seen_at = datetime.utcnow()
     else:
         prest = Prestataire(
             code=code,
+            reference=data.get("reference"),
             nom=data.get("nom"),
             type_prestataire=data.get("type_prestataire"),
+            secteur=data.get("secteur"),
+            niveau_soins=data.get("niveau_soins"),
             region=data.get("region"),
+            district_sanitaire=data.get("district_sanitaire"),
             statut=data.get("statut"),
+            actif=data.get("actif", True),
+            can_do_polyvalent_rea=data.get("can_do_polyvalent_rea", False),
             telephone=data.get("telephone"),
+            email=data.get("email"),
+            adresse=data.get("adresse"),
+            numero_employeur=data.get("numero_employeur"),
+            banque=data.get("banque"),
+            numero_compte=data.get("numero_compte"),
+            agence_code=data.get("agence_code"),
+            agence_nom=data.get("agence_nom"),
             extra_info=data,
         )
         db.session.add(prest)

@@ -127,6 +127,15 @@ class DataProvider:
     async def prestataires_statuts(self) -> list:
         return await self.execute(self._prestataires_statuts)
 
+    async def prestataires_secteurs(self) -> list:
+        return await self.execute(self._prestataires_secteurs)
+
+    async def prestataires_districts(self) -> list:
+        return await self.execute(self._prestataires_districts)
+
+    async def prestataires_niveaux(self) -> list:
+        return await self.execute(self._prestataires_niveaux)
+
     async def get_prescripteur(self, params: dict) -> Optional[dict]:
         return await self.execute(self._get_prescripteur, params)
 
@@ -481,7 +490,7 @@ class DataProvider:
     @staticmethod
     def _export_sejours(params):
         from db_api import _sejour_to_dict
-        from models import SejourHospitalier
+        from models import SejourHospitalier, TypePrestataire
 
         page = max(1, int(params.get("page", 1)))
         page_size = min(5000, max(1, int(params.get("page_size", 1000))))
@@ -492,8 +501,23 @@ class DataProvider:
         )
         total = q.count()
         items = q.offset((page - 1) * page_size).limit(page_size).all()
+
+        # Build case-insensitive name → niveau_soins mapping
+        tp_name_to_level = {}
+        for tp in TypePrestataire.query.all():
+            tp_name_to_level[tp.nom.upper().strip()] = tp.niveau_soins
+
+        def _sejour_with_level(s):
+            d = _sejour_to_dict(s)
+            # Resolve type_prestataire name → niveau_soins
+            raw = d.get("level_reference", "")
+            d["level_reference"] = tp_name_to_level.get(
+                raw.upper().strip() if isinstance(raw, str) else raw, raw
+            )
+            return d
+
         return {
-            "items": [_sejour_to_dict(s) for s in items],
+            "items": [_sejour_with_level(s) for s in items],
             "total": total, "page": page, "page_size": page_size,
             "total_pages": max(1, (total + page_size - 1) // page_size),
         }
@@ -556,6 +580,10 @@ class DataProvider:
         region = (params.get("region") or "").strip()
         type_prestataire = (params.get("type_prestataire") or "").strip()
         statut = (params.get("statut") or "").strip()
+        secteur = (params.get("secteur") or "").strip()
+        district = (params.get("district_sanitaire") or "").strip()
+        niveau = (params.get("niveau_soins") or "").strip()
+        actif = (params.get("actif") or "").strip()
 
         q = Prestataire.query.filter(Prestataire.publish_status == "published")
         if search:
@@ -569,6 +597,14 @@ class DataProvider:
             q = q.filter(Prestataire.type_prestataire == type_prestataire)
         if statut:
             q = q.filter(Prestataire.statut == statut)
+        if secteur:
+            q = q.filter(Prestataire.secteur == secteur)
+        if district:
+            q = q.filter(Prestataire.district_sanitaire == district)
+        if niveau:
+            q = q.filter(Prestataire.niveau_soins == niveau)
+        if actif:
+            q = q.filter(Prestataire.actif == (actif.lower() in ("true", "1", "oui")))
 
         q = q.order_by(Prestataire.nom)
         total = q.count()
@@ -624,6 +660,38 @@ class DataProvider:
             Prestataire.statut.isnot(None), Prestataire.statut != "",
             Prestataire.publish_status == "published",
         ).distinct().order_by(Prestataire.statut).all()
+        return [r[0] for r in rows]
+
+    @staticmethod
+    def _prestataires_secteurs():
+        from models import Prestataire
+        from extensions import db
+        rows = db.session.query(Prestataire.secteur).filter(
+            Prestataire.secteur.isnot(None), Prestataire.secteur != "",
+            Prestataire.publish_status == "published",
+        ).distinct().order_by(Prestataire.secteur).all()
+        return [r[0] for r in rows]
+
+    @staticmethod
+    def _prestataires_districts():
+        from models import Prestataire
+        from extensions import db
+        rows = db.session.query(Prestataire.district_sanitaire).filter(
+            Prestataire.district_sanitaire.isnot(None),
+            Prestataire.district_sanitaire != "",
+            Prestataire.publish_status == "published",
+        ).distinct().order_by(Prestataire.district_sanitaire).all()
+        return [r[0] for r in rows]
+
+    @staticmethod
+    def _prestataires_niveaux():
+        from models import Prestataire
+        from extensions import db
+        rows = db.session.query(Prestataire.niveau_soins).filter(
+            Prestataire.niveau_soins.isnot(None),
+            Prestataire.niveau_soins != "",
+            Prestataire.publish_status == "published",
+        ).distinct().order_by(Prestataire.niveau_soins).all()
         return [r[0] for r in rows]
 
     # ---- Prescripteurs ----
@@ -1220,15 +1288,21 @@ class DataProvider:
         }
 
     @staticmethod
-    def _tns_hospi_to_sejour_rows(h):
+    def _tns_hospi_to_sejour_rows(h, tp_name_to_level=None):
         """Transform a TnsActeHospitalisation into flat sejour rows (same shape as CNSS).
 
         Each hospitalisation row is crossed with the parent acte's
         tarifs_prestataire to produce one row per type_prestataire.
         Pricing comes from the hospitalisation's own historique_tarifs
         (latest entry).
+
+        Args:
+            tp_name_to_level: dict mapping type_prestataire name → niveau_soins from types_prestataire table
         """
         rows = []
+        if tp_name_to_level is None:
+            tp_name_to_level = {}
+
         # Get latest tarif from the hospitalisation row
         tarif = h.historique_tarifs[0] if h.historique_tarifs else None
         base_price = float(tarif.base_remboursement) if tarif and tarif.base_remboursement else 0.0
@@ -1248,16 +1322,26 @@ class DataProvider:
             # Fallback: emit a single row without type_prestataire
             types_prestataire = {""}
 
+        # Extract start_date from latest tarif
+        start_date = tarif.date_debut.isoformat() if tarif and tarif.date_debut else None
+
         for tp in types_prestataire:
+            # Resolve name → niveau_soins from types_prestataire table (case-insensitive)
+            level_ref = tp_name_to_level.get(tp.upper().strip(), tp) if tp else ""
             rows.append({
                 "id": h.id,
-                "level_reference": tp,
+                "level": tp or "",
+                "level_reference": level_ref,
                 "room_type": h.salle_hospitalisation or "",
+                "room_name": h.salle_hospitalisation or "",
+                "room_min": h.bed_min if h.bed_min is not None else 0,
+                "room_max": h.bed_max if h.bed_max is not None else 0,
                 "duration_name": h.duree_sejour or "",
                 "duration_min": h.jour_debut or 0,
-                "duration_max": h.jour_fin or 0,
+                "duration_max": h.jour_fin if h.jour_fin is not None else -1,
                 "base_price": base_price,
                 "rate": rate,
+                "start_date": start_date,
                 "ref_type": "TNS",
                 "tns_supported": True,
             })
@@ -1266,6 +1350,7 @@ class DataProvider:
     @staticmethod
     def _export_tns_sejours(params):
         from tns.models import TnsActeHospitalisation, TnsActe
+        from models import TypePrestataire
 
         page = max(1, int(params.get("page", 1)))
         page_size = min(5000, max(1, int(params.get("page_size", 1000))))
@@ -1279,10 +1364,15 @@ class DataProvider:
         total = q.count()
         items = q.offset((page - 1) * page_size).limit(page_size).all()
 
+        # Build case-insensitive name → niveau_soins mapping
+        tp_name_to_level = {}
+        for tp in TypePrestataire.query.all():
+            tp_name_to_level[tp.nom.upper().strip()] = tp.niveau_soins
+
         # Flatten: each hospitalisation row may produce multiple sejour rows
         flat_items = []
         for h in items:
-            flat_items.extend(DataProvider._tns_hospi_to_sejour_rows(h))
+            flat_items.extend(DataProvider._tns_hospi_to_sejour_rows(h, tp_name_to_level))
 
         return {
             "items": flat_items,

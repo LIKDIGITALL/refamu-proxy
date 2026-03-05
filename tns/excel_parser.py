@@ -612,6 +612,127 @@ class ExcelParser:
             'structure': 'hierarchical'
         }
 
+    def _detect_multi_provider_columns(
+        self, file_path: str, sheet_name: str, df: pd.DataFrame,
+        niveaux_prestataire: Optional[List[str]], header_row: int
+    ) -> Optional[Dict[str, Dict[str, str]]]:
+        """
+        Détecte les colonnes de prix spécifiques à chaque niveau de prestataire
+        pour les feuilles multi-prestataires.
+
+        Retourne un dict {niveau: {'prix_col': col_name, 'pbr_col': col_name}} ou None.
+
+        Cas gérés:
+        1. Colonnes nommées avec niveau dans le nom: "PRIX DE L'ACTE USP I", "PRIX DE L'ACTE USP II"
+        2. En-têtes fusionnés avec sous-headers: Row 1 = "PRIX DE L'ACTE" (merged), Row 2 = "POLYCLINIQUE" / "CHP"
+        """
+        if not niveaux_prestataire or len(niveaux_prestataire) < 2:
+            return None
+
+        import re as _re
+        col_names = [str(c).strip() for c in df.columns]
+
+        def _niveau_matches_col(niveau: str, col_text: str) -> bool:
+            """Vérifie si un niveau correspond à un texte de colonne avec frontières de mot."""
+            # Ex: "USP I" doit matcher "PRIX DE L'ACTE USP I" mais PAS "PRIX DE L'ACTE USP II"
+            pattern = r'\b' + _re.escape(niveau.upper()) + r'\b'
+            return bool(_re.search(pattern, col_text.upper()))
+
+        # Cas B: Colonnes nommées avec le niveau dans le header
+        # Ex: "PRIX DE L'ACTE USP I", "PRIX DE L'ACTE USP II"
+        niveau_col_map = {}
+        for niveau in niveaux_prestataire:
+            for col in col_names:
+                col_upper = col.upper()
+                if 'PRIX' in col_upper and 'TAUX' not in col_upper and 'BASE' not in col_upper and 'REMBOURSEMENT' not in col_upper:
+                    if _niveau_matches_col(niveau, col):
+                        niveau_col_map.setdefault(niveau, {})['prix_col'] = col
+
+        if len(niveau_col_map) == len(niveaux_prestataire):
+            # Toutes les colonnes trouvées par nom — chercher aussi les PBR par niveau
+            for niveau in niveaux_prestataire:
+                for col in col_names:
+                    col_upper = col.upper()
+                    if ('BASE' in col_upper or 'REMBOURSEMENT' in col_upper) and 'TAUX' not in col_upper:
+                        if _niveau_matches_col(niveau, col):
+                            niveau_col_map[niveau]['pbr_col'] = col
+            return niveau_col_map
+
+        # Cas A: En-têtes fusionnés — lire les sous-headers depuis openpyxl
+        # Détecter si on a des colonnes "Unnamed:" après une colonne PRIX
+        has_unnamed_after_prix = False
+        for i, col in enumerate(col_names):
+            if 'PRIX' in col.upper() and 'TAUX' not in col.upper():
+                if i + 1 < len(col_names) and col_names[i + 1].startswith('Unnamed'):
+                    has_unnamed_after_prix = True
+                    break
+
+        if not has_unnamed_after_prix:
+            return None
+
+        # Lire les sous-headers (Row 2 dans Excel = header_row + 2 en 1-based)
+        wb = load_workbook(file_path, data_only=True)
+        ws = wb[sheet_name]
+        sub_header_row = header_row + 2  # Excel 1-based: header_row=0 → Excel row 1 is header, row 2 is sub-header
+
+        # Lire les sous-headers et les mapper aux colonnes du DataFrame
+        sub_headers = {}
+        for col_idx in range(1, ws.max_column + 1):
+            val = ws.cell(row=sub_header_row, column=col_idx).value
+            if val and isinstance(val, str):
+                val_upper = val.strip().upper()
+                # Mapper le sous-header au nom de colonne dans le DataFrame (col_idx - 1 = df col index)
+                df_col_idx = col_idx - 1
+                if df_col_idx < len(col_names):
+                    sub_headers[col_names[df_col_idx]] = val_upper
+
+        wb.close()
+
+        # Maintenant mapper les niveaux aux colonnes
+        # Identifier les colonnes PRIX et PBR par groupe
+        prix_cols = []  # (df_col_name, sub_header_niveau)
+        pbr_cols = []
+
+        for i, col in enumerate(col_names):
+            col_upper = col.upper()
+            sub = sub_headers.get(col)
+
+            if sub and any(_niveau_matches_col(nv, sub) for nv in niveaux_prestataire):
+                # Cette colonne a un sous-header correspondant à un niveau
+                if 'BASE' in col_upper or 'REMBOURSEMENT' in col_upper or (i > 0 and ('BASE' in col_names[i-1].upper() or 'REMBOURSEMENT' in col_names[i-1].upper())):
+                    pbr_cols.append((col, sub))
+                elif 'PRIX' in col_upper or (i > 0 and 'PRIX' in col_names[i-1].upper() and col.startswith('Unnamed')):
+                    prix_cols.append((col, sub))
+                else:
+                    # Colonne Unnamed qui suit une colonne PRIX ou PBR
+                    # Chercher la colonne parente (la dernière colonne nommée avant)
+                    parent_col = None
+                    for j in range(i - 1, -1, -1):
+                        if not col_names[j].startswith('Unnamed'):
+                            parent_col = col_names[j]
+                            break
+                    if parent_col:
+                        parent_upper = parent_col.upper()
+                        if 'BASE' in parent_upper or 'REMBOURSEMENT' in parent_upper:
+                            pbr_cols.append((col, sub))
+                        elif 'PRIX' in parent_upper and 'TAUX' not in parent_upper:
+                            prix_cols.append((col, sub))
+
+        # Construire le mapping final
+        niveau_col_map = {}
+        for niveau in niveaux_prestataire:
+            for col, sub in prix_cols:
+                if _niveau_matches_col(niveau, sub):
+                    niveau_col_map.setdefault(niveau, {})['prix_col'] = col
+            for col, sub in pbr_cols:
+                if _niveau_matches_col(niveau, sub):
+                    niveau_col_map.setdefault(niveau, {})['pbr_col'] = col
+
+        if len(niveau_col_map) >= 2:
+            return niveau_col_map
+
+        return None
+
     def parse_labo_imagerie(self, file_path: str) -> List[Dict[str, Any]]:
         """
         Parse le fichier des actes labo/imagerie/consultations
@@ -666,6 +787,16 @@ class ExcelParser:
                 if col_positions is None:
                     df.columns = [str(c).strip() if not pd.isna(c) else f'col_{i}' for i, c in enumerate(df.columns)]
 
+                # Détecter les colonnes multi-prestataires
+                multi_provider_cols = None
+                if col_positions is None and niveaux_prestataire and len(niveaux_prestataire) >= 2:
+                    multi_provider_cols = self._detect_multi_provider_columns(
+                        file_path, sheet_name, df, niveaux_prestataire,
+                        structure.get('header_row', 0)
+                    )
+                    if multi_provider_cols:
+                        logger.info(f"Multi-provider columns detected for '{sheet_name}': {multi_provider_cols}")
+
                 # Default section = sheet category name (ex: "LABORATOIRE", "IMAGERIE")
                 # Used when actes appear before any section header in a sheet
                 default_section = acte_type.upper() if acte_type else sheet_name
@@ -709,8 +840,18 @@ class ExcelParser:
                         # Normaliser le taux
                         taux = self.normalize_taux(taux)
                     else:
+                        # Colonnes gérées par multi-provider (à exclure du matching générique)
+                        multi_provider_col_names = set()
+                        if multi_provider_cols:
+                            for niv_cols in multi_provider_cols.values():
+                                multi_provider_col_names.update(niv_cols.values())
+
                         # En-têtes nommés
                         for col in df.columns:
+                            # Skip colonnes gérées par multi-provider
+                            if col in multi_provider_col_names:
+                                continue
+
                             val = row.get(col)
                             col_str = str(col) if not pd.isna(col) else ''
                             col_lower = col_str.lower()
@@ -875,11 +1016,23 @@ class ExcelParser:
                         # Si plusieurs niveaux (ex: CHU et INH), créer une entrée par niveau
                         if niveaux_prestataire and len(niveaux_prestataire) > 0:
                             for niveau in niveaux_prestataire:
-                                results.append({
+                                niveau_entry = {
                                     **entry,
                                     'type_prestataire': niveau,
                                     'niveaux_prestataire': niveaux_prestataire,
-                                })
+                                }
+                                # Override base_remboursement avec le prix spécifique au niveau
+                                if multi_provider_cols and niveau in multi_provider_cols:
+                                    niv_cols = multi_provider_cols[niveau]
+                                    # Priorité: PBR spécifique > prix spécifique > base_remb générique
+                                    niv_pbr = self.parse_decimal(row.get(niv_cols.get('pbr_col'))) if 'pbr_col' in niv_cols else None
+                                    niv_prix = self.parse_decimal(row.get(niv_cols.get('prix_col'))) if 'prix_col' in niv_cols else None
+                                    niv_base = niv_pbr if niv_pbr is not None else niv_prix
+                                    # Traiter 0 comme None
+                                    if niv_base is not None and niv_base == 0:
+                                        niv_base = None
+                                    niveau_entry['base_remboursement'] = niv_base
+                                results.append(niveau_entry)
                         else:
                             # Pas de niveau identifié, ajouter sans niveau
                             results.append({

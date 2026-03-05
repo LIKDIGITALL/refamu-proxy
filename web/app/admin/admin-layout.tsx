@@ -23,9 +23,14 @@ import {
   ChevronRight,
   Activity,
   UserRound,
+  Radio,
+  Download,
+  HardDrive,
+  Upload,
 } from 'lucide-react';
 import { useAdminAuth } from './context';
 import { getModelsByGroup } from '@/lib/admin-model-registry';
+import { adminDownloadBackup } from '@/lib/admin-api';
 
 // ---------------------------------------------------------------------------
 // Nav config
@@ -209,9 +214,23 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         )}
 
         {hasRole('admin', 'manager') && (
+          <Link href="/admin/import" className={linkClass('/admin/import')} onClick={onNavigate}>
+            <Upload className="w-4 h-4" />
+            Import de données
+          </Link>
+        )}
+
+        {hasRole('admin', 'manager') && (
           <Link href="/admin/mq-consumer" className={linkClass('/admin/mq-consumer')} onClick={onNavigate}>
             <Activity className="w-4 h-4" />
             Consumer MQ
+          </Link>
+        )}
+
+        {hasRole('admin', 'manager') && (
+          <Link href="/admin/subscribers" className={linkClass('/admin/subscribers')} onClick={onNavigate}>
+            <Radio className="w-4 h-4" />
+            Clients & Souscriptions
           </Link>
         )}
 
@@ -232,12 +251,26 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
               <ScrollText className="w-4 h-4" />
               Journal d&apos;audit
             </Link>
+            <Link href="/admin/backup" className={linkClass('/admin/backup')} onClick={onNavigate}>
+              <HardDrive className="w-4 h-4" />
+              Sauvegardes
+            </Link>
           </>
         )}
       </nav>
 
       {/* Footer */}
-      <div className="px-3 py-3 border-t border-gray-200">
+      <div className="px-3 py-3 border-t border-gray-200 space-y-2">
+        {hasRole('admin') && (
+          <button
+            type="button"
+            onClick={() => adminDownloadBackup()}
+            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 transition-colors"
+          >
+            <Download className="w-4 h-4" />
+            Sauvegarder
+          </button>
+        )}
         <div className="flex items-center gap-2 px-3 py-2">
           <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center text-blue-700 font-semibold text-xs">
             {user?.username?.charAt(0).toUpperCase() || '?'}
@@ -261,8 +294,8 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  // Login page renders without admin chrome
-  if (pathname === '/admin/login') {
+  // Login & restore-db pages render without admin chrome
+  if (pathname === '/admin/login' || pathname.startsWith('/admin/restore-db')) {
     return <>{children}</>;
   }
 

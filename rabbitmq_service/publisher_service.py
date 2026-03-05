@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import signal
+import sys
 import urllib.parse
 from datetime import datetime, date, timezone
 from decimal import Decimal
@@ -168,14 +169,16 @@ class RabbitMQPublisherService:
             await self.connection.close()
 
 class PublisherAPI:
-    def __init__(self, publisher: RabbitMQPublisherService):
+    def __init__(self, publisher: RabbitMQPublisherService, notification_service=None):
         self.publisher = publisher
+        self.notification_service = notification_service
         self.app = web.Application()
         self.setup_routes()
-    
+
     def setup_routes(self):
         self.app.router.add_post('/publish', self.handle_publish)
         self.app.router.add_post('/publish/fanout', self.handle_fanout_publish)
+        self.app.router.add_post('/publish/notify', self.handle_notify)
         self.app.router.add_get('/health', self.handle_health)
         self.app.router.add_get('/exchanges', self.handle_list_exchanges)
 
@@ -241,6 +244,41 @@ class PublisherAPI:
             logger.error(f"Error handling fanout publish request: {e}")
             return web.json_response({'error': 'Internal server error'}, status=500)
     
+    async def handle_notify(self, request):
+        """Receive a data change notification from admin API and distribute to subscribers."""
+        try:
+            if not self._check_api_key(request):
+                return web.json_response({'error': 'Unauthorized'}, status=401)
+            if not self.notification_service:
+                return web.json_response(
+                    {'error': 'Notification service not configured'}, status=503
+                )
+            data = await request.json()
+            action = data.get('action')
+            entity_type = data.get('model')
+            record_id = data.get('record_id')
+            if not action or not entity_type:
+                return web.json_response(
+                    {'error': 'Missing required fields: action, model'}, status=400
+                )
+            logger.info(
+                f"Received notify request: {entity_type}.{action} (id={record_id})"
+            )
+            await self.notification_service.notify(
+                action=action,
+                entity_type=entity_type,
+                record_id=record_id or 0,
+                record_data=data.get('data'),
+            )
+            return web.json_response({
+                'status': 'notified',
+                'model': entity_type,
+                'action': action,
+            })
+        except Exception as e:
+            logger.error(f"Error handling notify request: {e}")
+            return web.json_response({'error': 'Internal server error'}, status=500)
+
     async def handle_list_exchanges(self, request):
         try:
             if not self._check_api_key(request):
@@ -268,9 +306,24 @@ async def main():
         level=logging.INFO,
         format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
     )
+
+    # Initialize Flask app for DB access
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+    os.environ.setdefault("DATABASE_URL", os.getenv("DATABASE_URL", ""))
+    from app import create_app
+    flask_app = create_app()
+
+    # Initialize services
+    from subscriber_registry import SubscriberRegistry
+    from notification_service import NotificationService
+
     publisher = RabbitMQPublisherService()
     await publisher.connect()
-    api = PublisherAPI(publisher)
+
+    registry = SubscriberRegistry(app=flask_app)
+    notification_svc = NotificationService(publisher, registry)
+
+    api = PublisherAPI(publisher, notification_service=notification_svc)
     runner = web.AppRunner(api.app)
     await runner.setup()
     site = web.TCPSite(runner, '0.0.0.0', int(os.getenv('PORT', 8080)))

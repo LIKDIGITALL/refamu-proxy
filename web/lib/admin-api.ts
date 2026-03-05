@@ -508,6 +508,167 @@ export async function adminGetTnsImportStatus(): Promise<Record<string, unknown>
 }
 
 // ---------------------------------------------------------------------------
+// Subscribers management
+// ---------------------------------------------------------------------------
+
+export interface SubscriberEntity {
+  entity_type: string;
+  active: boolean;
+  registered_at: string | null;
+  last_notified_at: string | null;
+}
+
+export interface SubscriberClient {
+  reply_exchange: string;
+  subscription_count: number;
+  last_registered: string | null;
+  last_notified: string | null;
+  has_active: boolean;
+  entities: SubscriberEntity[];
+}
+
+export interface SubscriberSummary {
+  clients: SubscriberClient[];
+  by_entity: Record<string, { total: number; active: number }>;
+  total_subscribers: number;
+  active_subscribers: number;
+  unique_exchanges: number;
+}
+
+export interface SubscriberItem {
+  id: number;
+  reply_exchange: string;
+  entity_type: string;
+  registered_at: string | null;
+  last_notified_at: string | null;
+  active: boolean;
+}
+
+export async function adminGetSubscribersSummary(): Promise<SubscriberSummary> {
+  const res = await adminApi.get<ApiResponse<SubscriberSummary>>(
+    '/api/v2/admin/subscribers/summary'
+  );
+  return res.data.data;
+}
+
+export async function adminListSubscribers(
+  params: Record<string, string | number> = {}
+): Promise<PaginatedData<SubscriberItem>> {
+  const res = await adminApi.get<ApiResponse<PaginatedData<SubscriberItem>>>(
+    '/api/v2/admin/subscribers',
+    { params }
+  );
+  return res.data.data;
+}
+
+export async function adminDeactivateSubscriber(subId: number): Promise<SubscriberItem> {
+  const res = await adminApi.post<ApiResponse<SubscriberItem>>(
+    `/api/v2/admin/subscribers/${subId}/deactivate`
+  );
+  return res.data.data;
+}
+
+export async function adminActivateSubscriber(subId: number): Promise<SubscriberItem> {
+  const res = await adminApi.post<ApiResponse<SubscriberItem>>(
+    `/api/v2/admin/subscribers/${subId}/activate`
+  );
+  return res.data.data;
+}
+
+export async function adminDeactivateExchange(exchangeName: string): Promise<{ deactivated: number }> {
+  const res = await adminApi.post<ApiResponse<{ deactivated: number }>>(
+    `/api/v2/admin/subscribers/exchange/${encodeURIComponent(exchangeName)}/deactivate`
+  );
+  return res.data.data;
+}
+
+// ---------------------------------------------------------------------------
+// Backup / Restore
+// ---------------------------------------------------------------------------
+
+export async function adminDownloadBackup(): Promise<void> {
+  const res = await adminApi.get('/api/v2/backup/download', {
+    responseType: 'blob',
+  });
+  const blob = new Blob([res.data], { type: 'application/zip' });
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  // Extract filename from Content-Disposition or generate one
+  const cd = res.headers['content-disposition'];
+  const match = cd?.match(/filename=(.+)/);
+  a.download = match ? match[1] : `referamu_backup_${new Date().toISOString().slice(0, 10)}.zip`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.URL.revokeObjectURL(url);
+}
+
+// ---------------------------------------------------------------------------
+// Auto-backup config
+// ---------------------------------------------------------------------------
+
+export interface BackupFileInfo {
+  filename: string;
+  size_bytes: number;
+  size_mb: number;
+  created_at: string;
+}
+
+export interface BackupConfig {
+  enabled: boolean;
+  frequency_hours: number;
+  retention_count: number;
+  last_backup_at: string | null;
+  last_backup_file: string | null;
+  last_backup_size: number | null;
+  last_backup_records: number | null;
+  last_error: string | null;
+  next_backup_at: string | null;
+  backup_dir: string;
+  backups: BackupFileInfo[];
+  scheduler_running: boolean;
+}
+
+export async function adminGetBackupConfig(): Promise<BackupConfig> {
+  const res = await adminApi.get<ApiResponse<BackupConfig>>('/api/v2/backup/config');
+  return res.data.data;
+}
+
+export async function adminUpdateBackupConfig(data: {
+  enabled?: boolean;
+  frequency_hours?: number;
+  retention_count?: number;
+}): Promise<BackupConfig> {
+  const res = await adminApi.put<ApiResponse<BackupConfig>>('/api/v2/backup/config', data);
+  return res.data.data;
+}
+
+export async function adminTriggerBackup(): Promise<BackupConfig> {
+  const res = await adminApi.post<ApiResponse<BackupConfig>>('/api/v2/backup/trigger');
+  return res.data.data;
+}
+
+export async function adminDownloadBackupFile(filename: string): Promise<void> {
+  const res = await adminApi.get(`/api/v2/backup/files/${encodeURIComponent(filename)}`, {
+    responseType: 'blob',
+  });
+  const blob = new Blob([res.data], { type: 'application/zip' });
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.URL.revokeObjectURL(url);
+}
+
+export async function adminDeleteBackupFile(filename: string): Promise<void> {
+  await adminApi.delete(`/api/v2/backup/files/${encodeURIComponent(filename)}`);
+}
+
+// ---------------------------------------------------------------------------
 // MQ Consumer monitoring
 // ---------------------------------------------------------------------------
 
@@ -544,6 +705,96 @@ export interface MqConsumerMetrics {
 export async function fetchMqConsumerMetrics(): Promise<MqConsumerMetrics> {
   const res = await axios.get<MqConsumerMetrics>('/api/mq-consumer/metrics');
   return res.data;
+}
+
+// ---------------------------------------------------------------------------
+// Data Import (chunked async with progress)
+// ---------------------------------------------------------------------------
+
+export interface ImportModelField {
+  key: string;
+  label: string;
+  required: boolean;
+  is_upsert_key: boolean;
+}
+
+export interface ImportUploadResult {
+  import_id: string;
+  file_columns: string[];
+  model_fields: ImportModelField[];
+  suggested_mapping: Record<string, string>;
+  preview_rows: Record<string, string>[];
+  total_rows: number;
+  upsert_keys: string[];
+}
+
+export interface ImportProgressEvent {
+  status: 'ready' | 'running' | 'completed' | 'failed' | 'cancelled';
+  processed: number;
+  total_rows: number;
+  created: number;
+  updated: number;
+  skipped: number;
+  error_count: number;
+  current_chunk: number;
+  total_chunks: number;
+  progress_pct: number;
+  recent_errors: { row: number; field: string; message: string }[];
+  errors?: { row: number; field: string; message: string }[];
+  completed_at?: string;
+  started_at?: string;
+}
+
+export async function adminImportUpload(
+  file: File,
+  model: string,
+  chunkSize?: number
+): Promise<ImportUploadResult> {
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('model', model);
+  if (chunkSize) formData.append('chunk_size', String(chunkSize));
+
+  const res = await adminApi.post<ApiResponse<ImportUploadResult>>(
+    '/api/v2/admin/import/upload',
+    formData,
+    { headers: { 'Content-Type': 'multipart/form-data' } }
+  );
+  return res.data.data;
+}
+
+export async function adminImportStart(
+  importId: string,
+  columnMapping: Record<string, string>,
+  options?: { chunk_size?: number; static_values?: Record<string, string> }
+): Promise<{ import_id: string; status: string; total_rows: number; total_chunks: number }> {
+  const { static_values, ...rest } = options || {};
+  const res = await adminApi.post<
+    ApiResponse<{ import_id: string; status: string; total_rows: number; total_chunks: number }>
+  >(`/api/v2/admin/import/${importId}/start`, {
+    column_mapping: columnMapping,
+    ...(static_values && Object.keys(static_values).length > 0 ? { static_values } : {}),
+    ...rest,
+  });
+  return res.data.data;
+}
+
+export async function adminImportStatus(
+  importId: string
+): Promise<ImportProgressEvent> {
+  const res = await adminApi.get<ApiResponse<ImportProgressEvent>>(
+    `/api/v2/admin/import/${importId}/status`
+  );
+  return res.data.data;
+}
+
+export async function adminImportCancel(importId: string): Promise<void> {
+  await adminApi.post(`/api/v2/admin/import/${importId}/cancel`);
+}
+
+export function getImportProgressUrl(importId: string): string {
+  const token = getToken();
+  return `/api/v2/admin/import/${importId}/progress?token=${encodeURIComponent(token || '')}`;
 }
 
 export default adminApi;

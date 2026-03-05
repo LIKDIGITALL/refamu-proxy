@@ -402,16 +402,45 @@ def get_produit(code):
 # Séjours Hospitaliers
 # ---------------------------------------------------------------------------
 
+def _parse_room_beds(salle):
+    """Extract bed_min and bed_max from salle description text.
+
+    Returns (min, max) where both default to 0 when no bed info is found.
+    room_min = bed_min (nombre de lits par chambre).
+    """
+    import re
+    if not salle:
+        return 0, 0
+    lower = salle.lower()
+    # "Salle commune 3 à 6 lits" → min=3, max=6
+    m = re.search(r'(\d+)\s*[àa]\s*(\d+)\s*lit', lower)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    # "avec 2 lits" / "avec 1 lit" → min=1, max=N
+    m = re.search(r'avec\s*(\d+)\s*lit', lower)
+    if m:
+        n = int(m.group(1))
+        return 1, n
+    # No bed info (Réanimation, Salle d'observation, etc.)
+    return 0, 0
+
+
 def _sejour_to_dict(s):
+    room_min, room_max = _parse_room_beds(s.salle_hospitalisation)
     return {
         "id": s.id,
+        "level": s.type_prestataire or "",
         "level_reference": s.type_prestataire or "",
         "room_type": s.salle_hospitalisation or "",
+        "room_name": s.salle_hospitalisation or "",
+        "room_min": room_min,
+        "room_max": room_max,
         "duration_name": s.libelle_duree_sejour or "",
         "duration_min": s.jour_debut or 0,
-        "duration_max": s.jour_fin or 0,
+        "duration_max": s.jour_fin if s.jour_fin is not None else -1,
         "base_price": float(s.base_remboursement) if s.base_remboursement else 0.0,
         "rate": float(s.taux_prise_en_charge) if s.taux_prise_en_charge else 0.0,
+        "start_date": None,
         "ref_type": "CNSS",
     }
 
@@ -519,11 +548,24 @@ def _prestataire_to_dict(p):
     return {
         "id": p.id,
         "code": p.code or "",
+        "reference": p.reference or "",
         "name": p.nom or "",
         "type": p.type_prestataire or "",
+        "sector": p.secteur or "",
+        "level": p.niveau_soins or "",
         "medical_region": p.region or "",
+        "medical_district": p.district_sanitaire or "",
         "status": p.statut or "",
+        "active": p.actif,
+        "can_do_polyvalent_rea": p.can_do_polyvalent_rea,
         "phone": p.telephone or "",
+        "email": p.email or "",
+        "address": p.adresse or "",
+        "insurance_number": p.numero_employeur or "",
+        "bank_name": p.banque or "",
+        "account_number": p.numero_compte or "",
+        "agency_code": p.agence_code or "",
+        "agency_name": p.agence_nom or "",
         "description": p.extra_info or "",
         "first_seen_at": p.first_seen_at.isoformat() if p.first_seen_at else None,
         "last_seen_at": p.last_seen_at.isoformat() if p.last_seen_at else None,
@@ -539,6 +581,10 @@ def list_prestataires():
     region = request.args.get("region", "").strip()
     type_prestataire = request.args.get("type_prestataire", "").strip()
     statut = request.args.get("statut", "").strip()
+    secteur = request.args.get("secteur", "").strip()
+    district = request.args.get("district_sanitaire", "").strip()
+    niveau = request.args.get("niveau_soins", "").strip()
+    actif = request.args.get("actif", "").strip()
 
     q = apply_publish_filter(Prestataire.query, Prestataire)
 
@@ -553,6 +599,14 @@ def list_prestataires():
         q = q.filter(Prestataire.type_prestataire == type_prestataire)
     if statut:
         q = q.filter(Prestataire.statut == statut)
+    if secteur:
+        q = q.filter(Prestataire.secteur == secteur)
+    if district:
+        q = q.filter(Prestataire.district_sanitaire == district)
+    if niveau:
+        q = q.filter(Prestataire.niveau_soins == niveau)
+    if actif:
+        q = q.filter(Prestataire.actif == (actif.lower() in ("true", "1", "oui")))
 
     q = q.order_by(Prestataire.nom)
     total = q.count()
@@ -600,6 +654,39 @@ def prestataires_statuts():
         Prestataire.statut != "",
         Prestataire.publish_status == "published",
     ).distinct().order_by(Prestataire.statut).all()
+    return _resp(data=[r[0] for r in rows])
+
+
+@db_bp.route("/prestataires/secteurs", methods=["GET"])
+@jwt_or_api_key_required
+def prestataires_secteurs():
+    rows = db.session.query(Prestataire.secteur).filter(
+        Prestataire.secteur.isnot(None),
+        Prestataire.secteur != "",
+        Prestataire.publish_status == "published",
+    ).distinct().order_by(Prestataire.secteur).all()
+    return _resp(data=[r[0] for r in rows])
+
+
+@db_bp.route("/prestataires/districts", methods=["GET"])
+@jwt_or_api_key_required
+def prestataires_districts():
+    rows = db.session.query(Prestataire.district_sanitaire).filter(
+        Prestataire.district_sanitaire.isnot(None),
+        Prestataire.district_sanitaire != "",
+        Prestataire.publish_status == "published",
+    ).distinct().order_by(Prestataire.district_sanitaire).all()
+    return _resp(data=[r[0] for r in rows])
+
+
+@db_bp.route("/prestataires/niveaux", methods=["GET"])
+@jwt_or_api_key_required
+def prestataires_niveaux():
+    rows = db.session.query(Prestataire.niveau_soins).filter(
+        Prestataire.niveau_soins.isnot(None),
+        Prestataire.niveau_soins != "",
+        Prestataire.publish_status == "published",
+    ).distinct().order_by(Prestataire.niveau_soins).all()
     return _resp(data=[r[0] for r in rows])
 
 

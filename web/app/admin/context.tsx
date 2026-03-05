@@ -29,7 +29,7 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (isAdminAuthenticated()) {
       setUser(getAdminUser());
-    } else if (pathname !== '/admin/login') {
+    } else if (pathname !== '/admin/login' && !pathname.startsWith('/admin/restore-db')) {
       router.replace('/admin/login');
     }
     setIsLoading(false);

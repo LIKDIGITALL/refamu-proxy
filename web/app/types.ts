@@ -58,11 +58,24 @@ export interface SejourHospitalier {
 export interface Prestataire {
   id: number;
   code: string;
+  reference: string | null;
   name: string;
   type: string | null;
+  sector: string | null;
+  level: string | null;
   medical_region: string | null;
+  medical_district: string | null;
   status: string | null;
+  active: boolean;
+  can_do_polyvalent_rea: boolean;
   phone: string | null;
+  email: string | null;
+  address: string | null;
+  insurance_number: string | null;
+  bank_name: string | null;
+  account_number: string | null;
+  agency_code: string | null;
+  agency_name: string | null;
   extra_info: Record<string, string> | null;
   first_seen_at: string | null;
   last_seen_at: string | null;

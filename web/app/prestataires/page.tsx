@@ -13,9 +13,14 @@ import {
   MapPin,
   List,
   Phone,
+  Mail,
   X,
+  CheckCircle2,
+  XCircle,
+  Landmark,
+  Shield,
 } from 'lucide-react';
-import { getPrestataires, getPrestatairesRegions, getPrestatairesTypes, getPrestatairesStatuts } from '@/lib/api';
+import { getPrestataires, getPrestatairesRegions, getPrestatairesTypes, getPrestatairesStatuts, getPrestatairesSecteursExercice, getPrestatairesDistrictsSanitaires, getPrestatairesNiveaux } from '@/lib/api';
 import type { Prestataire, PaginatedResponse } from '../types';
 
 /* ------------------------------------------------------------------ */
@@ -216,40 +221,142 @@ function PrestaDetailModal({
           </button>
         </div>
 
-        <div className="px-6 py-4 space-y-4">
+        <div className="px-6 py-4 space-y-5">
+          {/* Identité */}
           <div className="grid grid-cols-2 gap-4">
             <div>
               <p className="text-xs text-gray-500 uppercase font-medium">Code</p>
               <p className="text-sm font-mono text-cnss-600 font-medium">{prestataire.code}</p>
             </div>
+            {prestataire.reference && (
+              <div>
+                <p className="text-xs text-gray-500 uppercase font-medium">Référence</p>
+                <p className="text-sm text-gray-900">{prestataire.reference}</p>
+              </div>
+            )}
             <div>
               <p className="text-xs text-gray-500 uppercase font-medium">Statut</p>
               <p className="text-sm text-gray-900">{prestataire.status || '—'}</p>
             </div>
             <div>
-              <p className="text-xs text-gray-500 uppercase font-medium">Type</p>
-              <p className="text-sm text-gray-900">{prestataire.type || '—'}</p>
-            </div>
-            <div>
-              <p className="text-xs text-gray-500 uppercase font-medium">Région</p>
-              <p className="text-sm text-gray-900">{prestataire.medical_region || '—'}</p>
-            </div>
-            <div className="col-span-2">
-              <p className="text-xs text-gray-500 uppercase font-medium">Téléphone</p>
-              <p className="text-sm text-gray-900 flex items-center gap-1.5">
-                {prestataire.phone ? (
-                  <>
-                    <Phone className="w-3.5 h-3.5 text-green-600" />
-                    <a href={`tel:${prestataire.phone}`} className="text-cnss-600 hover:underline">
-                      {prestataire.phone}
-                    </a>
-                  </>
+              <p className="text-xs text-gray-500 uppercase font-medium">Actif</p>
+              <p className="text-sm flex items-center gap-1">
+                {prestataire.active ? (
+                  <><CheckCircle2 className="w-4 h-4 text-green-500" /> <span className="text-green-700">Oui</span></>
                 ) : (
-                  <span className="text-gray-400">Non renseigné</span>
+                  <><XCircle className="w-4 h-4 text-red-500" /> <span className="text-red-700">Non</span></>
                 )}
               </p>
             </div>
           </div>
+
+          {/* Classification */}
+          <div>
+            <p className="text-xs text-gray-400 uppercase font-semibold mb-2 tracking-wide">Classification</p>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <p className="text-xs text-gray-500 uppercase font-medium">Type</p>
+                <p className="text-sm text-gray-900">{prestataire.type || '—'}</p>
+              </div>
+              <div>
+                <p className="text-xs text-gray-500 uppercase font-medium">Secteur</p>
+                <p className="text-sm text-gray-900">{prestataire.sector || '—'}</p>
+              </div>
+              <div>
+                <p className="text-xs text-gray-500 uppercase font-medium">Niveau de prestation</p>
+                <p className="text-sm text-gray-900">{prestataire.level || '—'}</p>
+              </div>
+              {prestataire.can_do_polyvalent_rea && (
+                <div>
+                  <p className="text-xs text-gray-500 uppercase font-medium">Réa. polyvalente</p>
+                  <p className="text-sm flex items-center gap-1"><Shield className="w-3.5 h-3.5 text-blue-600" /> <span className="text-blue-700">Oui</span></p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Localisation */}
+          <div>
+            <p className="text-xs text-gray-400 uppercase font-semibold mb-2 tracking-wide">Localisation</p>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <p className="text-xs text-gray-500 uppercase font-medium">Région sanitaire</p>
+                <p className="text-sm text-gray-900">{prestataire.medical_region || '—'}</p>
+              </div>
+              <div>
+                <p className="text-xs text-gray-500 uppercase font-medium">District sanitaire</p>
+                <p className="text-sm text-gray-900">{prestataire.medical_district || '—'}</p>
+              </div>
+              {prestataire.address && (
+                <div className="col-span-2">
+                  <p className="text-xs text-gray-500 uppercase font-medium">Adresse</p>
+                  <p className="text-sm text-gray-900">{prestataire.address}</p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Contact */}
+          <div>
+            <p className="text-xs text-gray-400 uppercase font-semibold mb-2 tracking-wide">Contact</p>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <p className="text-xs text-gray-500 uppercase font-medium">Téléphone</p>
+                <p className="text-sm text-gray-900 flex items-center gap-1.5">
+                  {prestataire.phone ? (
+                    <>
+                      <Phone className="w-3.5 h-3.5 text-green-600" />
+                      <a href={`tel:${prestataire.phone}`} className="text-cnss-600 hover:underline">{prestataire.phone}</a>
+                    </>
+                  ) : <span className="text-gray-400">—</span>}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-gray-500 uppercase font-medium">E-mail</p>
+                <p className="text-sm text-gray-900 flex items-center gap-1.5">
+                  {prestataire.email ? (
+                    <>
+                      <Mail className="w-3.5 h-3.5 text-blue-600" />
+                      <a href={`mailto:${prestataire.email}`} className="text-cnss-600 hover:underline">{prestataire.email}</a>
+                    </>
+                  ) : <span className="text-gray-400">—</span>}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Banque & Agence */}
+          {(prestataire.bank_name || prestataire.insurance_number || prestataire.agency_name) && (
+            <div>
+              <p className="text-xs text-gray-400 uppercase font-semibold mb-2 tracking-wide">Informations financières</p>
+              <div className="grid grid-cols-2 gap-4">
+                {prestataire.insurance_number && (
+                  <div>
+                    <p className="text-xs text-gray-500 uppercase font-medium">N° Employeur</p>
+                    <p className="text-sm text-gray-900">{prestataire.insurance_number}</p>
+                  </div>
+                )}
+                {prestataire.bank_name && (
+                  <div>
+                    <p className="text-xs text-gray-500 uppercase font-medium">Banque</p>
+                    <p className="text-sm text-gray-900 flex items-center gap-1"><Landmark className="w-3.5 h-3.5 text-gray-500" /> {prestataire.bank_name}</p>
+                  </div>
+                )}
+                {prestataire.account_number && (
+                  <div>
+                    <p className="text-xs text-gray-500 uppercase font-medium">N° de compte</p>
+                    <p className="text-sm font-mono text-gray-900">{prestataire.account_number}</p>
+                  </div>
+                )}
+                {prestataire.agency_name && (
+                  <div>
+                    <p className="text-xs text-gray-500 uppercase font-medium">Agence</p>
+                    <p className="text-sm text-gray-900">{prestataire.agency_name}{prestataire.agency_code ? ` (${prestataire.agency_code})` : ''}</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="px-6 py-4 border-t border-gray-200 flex justify-end">
@@ -280,11 +387,17 @@ function PrestatairesPageContent() {
   const [region, setRegion] = useState('');
   const [typePrestataire, setTypePrestataire] = useState('');
   const [statut, setStatut] = useState('');
+  const [secteur, setSecteur] = useState('');
+  const [district, setDistrict] = useState('');
+  const [niveau, setNiveau] = useState('');
   const [page, setPage] = useState(1);
   const [regions, setRegions] = useState<string[]>([]);
   const [regionsLoading, setRegionsLoading] = useState(true);
   const [types, setTypes] = useState<string[]>([]);
   const [statuts, setStatuts] = useState<string[]>([]);
+  const [secteurs, setSecteurs] = useState<string[]>([]);
+  const [districts, setDistricts] = useState<string[]>([]);
+  const [niveaux, setNiveaux] = useState<string[]>([]);
   const [selectedPrestataire, setSelectedPrestataire] = useState<Prestataire | null>(null);
 
   // Load filter options once
@@ -295,6 +408,9 @@ function PrestatairesPageContent() {
       .finally(() => setRegionsLoading(false));
     getPrestatairesTypes().then(setTypes).catch(() => {});
     getPrestatairesStatuts().then(setStatuts).catch(() => {});
+    getPrestatairesSecteursExercice().then(setSecteurs).catch(() => {});
+    getPrestatairesDistrictsSanitaires().then(setDistricts).catch(() => {});
+    getPrestatairesNiveaux().then(setNiveaux).catch(() => {});
   }, []);
 
   // Fetch data
@@ -306,6 +422,9 @@ function PrestatairesPageContent() {
       if (region) params.region = region;
       if (typePrestataire) params.type_prestataire = typePrestataire;
       if (statut) params.statut = statut;
+      if (secteur) params.secteur = secteur;
+      if (district) params.district_sanitaire = district;
+      if (niveau) params.niveau_soins = niveau;
       const result = await getPrestataires(params);
       setData(result as unknown as PaginatedResponse<Prestataire>);
     } catch {
@@ -313,7 +432,7 @@ function PrestatairesPageContent() {
     } finally {
       setLoading(false);
     }
-  }, [page, search, region, typePrestataire, statut]);
+  }, [page, search, region, typePrestataire, statut, secteur, district, niveau]);
 
   useEffect(() => {
     fetchData();
@@ -329,7 +448,7 @@ function PrestatairesPageContent() {
     return () => clearTimeout(t);
   }, [searchInput]);
 
-  const hasFilters = search || region || typePrestataire || statut;
+  const hasFilters = search || region || typePrestataire || statut || secteur || district || niveau;
 
   const resetFilters = () => {
     setSearchInput('');
@@ -337,6 +456,9 @@ function PrestatairesPageContent() {
     setRegion('');
     setTypePrestataire('');
     setStatut('');
+    setSecteur('');
+    setDistrict('');
+    setNiveau('');
     setPage(1);
   };
 
@@ -408,6 +530,48 @@ function PrestatairesPageContent() {
                 ))}
               </select>
 
+              {secteurs.length > 0 && (
+                <select
+                  title="Filtrer par secteur"
+                  value={secteur}
+                  onChange={(e) => { setSecteur(e.target.value); setPage(1); }}
+                  className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-cnss-500 bg-white"
+                >
+                  <option value="">Tous les secteurs</option>
+                  {secteurs.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+              )}
+
+              {niveaux.length > 0 && (
+                <select
+                  title="Filtrer par niveau"
+                  value={niveau}
+                  onChange={(e) => { setNiveau(e.target.value); setPage(1); }}
+                  className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-cnss-500 bg-white"
+                >
+                  <option value="">Tous les niveaux</option>
+                  {niveaux.map((n) => (
+                    <option key={n} value={n}>{n}</option>
+                  ))}
+                </select>
+              )}
+
+              {districts.length > 0 && (
+                <select
+                  title="Filtrer par district"
+                  value={district}
+                  onChange={(e) => { setDistrict(e.target.value); setPage(1); }}
+                  className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-cnss-500 bg-white"
+                >
+                  <option value="">Tous les districts</option>
+                  {districts.map((d) => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
+              )}
+
               {hasFilters && (
                 <button
                   type="button"
@@ -453,9 +617,11 @@ function PrestatairesPageContent() {
                       <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Code</th>
                       <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Nom</th>
                       <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase hidden md:table-cell">Type</th>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase hidden xl:table-cell">Secteur</th>
                       <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase hidden lg:table-cell">Région</th>
                       <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase hidden lg:table-cell">Téléphone</th>
                       <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Statut</th>
+                      <th className="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase hidden md:table-cell">Actif</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-200">
@@ -477,6 +643,9 @@ function PrestatairesPageContent() {
                               {p.type}
                             </span>
                           ) : '—'}
+                        </td>
+                        <td className="px-4 py-3 text-sm text-gray-500 hidden xl:table-cell whitespace-nowrap">
+                          {p.sector || '—'}
                         </td>
                         <td className="px-4 py-3 text-sm text-gray-500 hidden lg:table-cell">
                           {p.medical_region ? (
@@ -502,6 +671,13 @@ function PrestatairesPageContent() {
                               {p.status}
                             </span>
                           ) : <span className="text-xs text-gray-400">—</span>}
+                        </td>
+                        <td className="px-4 py-3 text-center hidden md:table-cell">
+                          {p.active ? (
+                            <CheckCircle2 className="w-4 h-4 text-green-500 mx-auto" />
+                          ) : (
+                            <XCircle className="w-4 h-4 text-red-400 mx-auto" />
+                          )}
                         </td>
                       </tr>
                     ))}

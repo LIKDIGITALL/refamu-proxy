@@ -34,6 +34,7 @@ from consumer_config import ConsumerConfig
 from data_provider import DataProvider
 from publisher_service import RabbitMQPublisherService
 from request_handler import RequestHandler
+from subscriber_registry import SubscriberRegistry
 
 load_dotenv()
 
@@ -64,6 +65,7 @@ class RabbitMQConsumerService:
             pool_size=config.DB_THREAD_POOL_SIZE,
         )
         self.request_handler = RequestHandler(self.data_provider)
+        self.subscriber_registry = SubscriberRegistry()
 
         # Metrics per lane
         self.metrics = {
@@ -90,6 +92,7 @@ class RabbitMQConsumerService:
 
         # 1. Flask app for SQLAlchemy
         self.data_provider.initialize()
+        self.subscriber_registry.set_app(self.data_provider._app)
         logger.info("Database provider ready")
 
         # 2. Connect to RabbitMQ for consuming
@@ -153,6 +156,10 @@ class RabbitMQConsumerService:
                 # Process request
                 response = await self.request_handler.handle(routing_key, body)
 
+                # Auto-register subscriber on successful response
+                if reply_exchange and response.get("status") == "success":
+                    self._register_subscriber(reply_exchange, routing_key)
+
                 # Publish response
                 if reply_exchange:
                     await self._publish_reply(response, reply_exchange, request_id)
@@ -169,6 +176,19 @@ class RabbitMQConsumerService:
             except Exception as e:
                 logger.exception(f"[{lane}] Error processing {routing_key}: {e}")
                 self.metrics[lane]["errors"] += 1
+
+    def _register_subscriber(self, reply_exchange: str, routing_key: str):
+        """Extract entity from routing key and register the client as subscriber."""
+        from message_protocol import parse_routing_key
+
+        parsed = parse_routing_key(routing_key)
+        if not parsed:
+            return
+        _lane, entity, _action = parsed
+        try:
+            self.subscriber_registry.register(reply_exchange, entity)
+        except Exception as e:
+            logger.warning(f"Failed to register subscriber {reply_exchange}: {e}")
 
     async def _publish_reply(self, response: dict, exchange_name: str, request_id: str):
         """Publish response to the client's reply exchange."""

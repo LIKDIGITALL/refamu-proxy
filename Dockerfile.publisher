@@ -1,0 +1,39 @@
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /app
+
+# System deps (libpq for psycopg2)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Python deps — publisher needs both rabbitmq and flask deps
+COPY requirements.txt ./app_requirements.txt
+COPY rabbitmq_service/requirements.txt ./rmq_requirements.txt
+RUN pip install --no-cache-dir -r app_requirements.txt -r rmq_requirements.txt
+
+# Copy main app code (needed for Flask context + models)
+COPY app.py config.py extensions.py models.py db_api.py auth.py decorators.py admin_api.py api_docs.py backup_restore.py ./
+COPY tns/ ./tns/
+COPY migrations/ ./migrations/
+
+# Copy publisher service files (flat into /app/)
+COPY rabbitmq_service/publisher_service.py ./
+COPY rabbitmq_service/subscriber_registry.py ./
+COPY rabbitmq_service/notification_service.py ./
+COPY rabbitmq_service/healthcheck.py ./
+
+# Non-root user
+RUN useradd -m -u 1000 publisher && chown -R publisher:publisher /app
+USER publisher
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')" || exit 1
+
+EXPOSE 8080
+
+CMD ["python", "publisher_service.py"]

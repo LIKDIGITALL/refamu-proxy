@@ -27,6 +27,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copier le code de l'application
 COPY publisher_service.py .
 COPY healthcheck.py .
+COPY subscriber_registry.py .
+COPY notification_service.py .
 
 # Créer un utilisateur non-root
 RUN useradd -m -u 1000 publisher && \

@@ -10,6 +10,8 @@ and a validation/publish workflow.
 from flask import Blueprint, request, jsonify, g
 from datetime import datetime, timedelta, date as date_type
 from decimal import Decimal, InvalidOperation
+import logging
+import os
 
 from sqlalchemy import or_, func
 from werkzeug.security import generate_password_hash
@@ -20,11 +22,12 @@ from models import (
     User, ApiKey, AuditLog,
     ActeMedical, ProduitPharmaceutique, Tarif,
     SejourHospitalier, Prestataire, Prescripteur,
-    TypePrestataire, Patient,
+    TypePrestataire, Patient, Subscriber,
 )
 from tns.models import (
     TnsCategory, TnsActe, TnsActeTarifPrestataire,
     TnsActeHospitalisation, TnsProduitSante, TnsGroupe,
+    TnsHistoriqueTarifHospitalisation,
 )
 
 admin_bp = Blueprint("admin_api", __name__, url_prefix="/api/v2/admin")
@@ -107,14 +110,42 @@ def _tarif_to_dict(t):
     }
 
 
+def _resolve_level(type_prestataire_name):
+    """Resolve type_prestataire name → (level_name, niveau_soins).
+
+    Returns:
+        (level_name, niveau_soins) where:
+        - level_name = type prestataire name (CHU, CLINIQUE, etc.)
+        - niveau_soins = numeric level (1, 2, 3, etc.)
+    """
+    if not type_prestataire_name:
+        return "", ""
+    tp = TypePrestataire.query.filter(
+        func.upper(TypePrestataire.nom) == type_prestataire_name.upper().strip()
+    ).first()
+    if tp:
+        return type_prestataire_name, tp.niveau_soins
+    return type_prestataire_name, type_prestataire_name
+
+
 def _sejour_to_dict(s):
+    from db_api import _parse_room_beds
+    room_min, room_max = _parse_room_beds(s.salle_hospitalisation)
+    level_name, level_ref = _resolve_level(s.type_prestataire)
     return {
-        "id": s.id, "level_reference": s.type_prestataire,
-        "room_type": s.salle_hospitalisation,
-        "duration_name": s.libelle_duree_sejour,
-        "duration_min": s.jour_debut, "duration_max": s.jour_fin,
+        "id": s.id,
+        "level": level_name,
+        "level_reference": level_ref,
+        "room_type": s.salle_hospitalisation or "",
+        "room_name": s.salle_hospitalisation or "",
+        "room_min": room_min,
+        "room_max": room_max,
+        "duration_name": s.libelle_duree_sejour or "",
+        "duration_min": s.jour_debut or 0,
+        "duration_max": s.jour_fin if s.jour_fin is not None else -1,
         "base_price": float(s.base_remboursement) if s.base_remboursement else 0,
         "rate": float(s.taux_prise_en_charge) if s.taux_prise_en_charge else 0,
+        "ref_type": "CNSS",
         "publish_status": s.publish_status,
         "created_by_id": s.created_by_id, "updated_by_id": s.updated_by_id,
         "published_by_id": s.published_by_id,
@@ -124,9 +155,16 @@ def _sejour_to_dict(s):
 
 def _prestataire_to_dict(p):
     return {
-        "id": p.id, "code": p.code, "name": p.nom,
-        "type": p.type_prestataire, "medical_region": p.region,
-        "status": p.statut, "phone": p.telephone, "extra_info": p.extra_info,
+        "id": p.id, "code": p.code, "reference": p.reference, "name": p.nom,
+        "type": p.type_prestataire, "sector": p.secteur, "level": p.niveau_soins,
+        "medical_region": p.region, "medical_district": p.district_sanitaire,
+        "status": p.statut, "active": p.actif,
+        "can_do_polyvalent_rea": p.can_do_polyvalent_rea,
+        "phone": p.telephone, "email": p.email, "address": p.adresse,
+        "insurance_number": p.numero_employeur,
+        "bank_name": p.banque, "account_number": p.numero_compte,
+        "agency_code": p.agence_code, "agency_name": p.agence_nom,
+        "extra_info": p.extra_info,
         "first_seen_at": _serialize_value(p.first_seen_at),
         "last_seen_at": _serialize_value(p.last_seen_at),
         "publish_status": p.publish_status,
@@ -190,15 +228,21 @@ def _tns_tarif_to_dict(t):
 
 
 def _tns_hospitalisation_to_dict(h):
-    # Fetch type_prestataire + tarif via acte parent → tarifs_prestataire
+    # Fetch pricing: prefer historique_tarifs on the hospitalisation, fallback to acte tarif
     type_prest = None
     base_remb = None
     taux_pc = None
+    if h.historique_tarifs:
+        ht = h.historique_tarifs[0]  # ordered by date_debut desc
+        base_remb = float(ht.base_remboursement) if ht.base_remboursement else None
+        taux_pc = float(ht.taux_prise_en_charge) if ht.taux_prise_en_charge else None
     if h.acte and h.acte.tarifs_prestataire:
         tp = h.acte.tarifs_prestataire[0]
         type_prest = tp.type_prestataire
-        base_remb = float(tp.base_remboursement) if tp.base_remboursement else None
-        taux_pc = float(tp.taux_prise_en_charge) if tp.taux_prise_en_charge else None
+        if base_remb is None:
+            base_remb = float(tp.base_remboursement) if tp.base_remboursement else None
+        if taux_pc is None:
+            taux_pc = float(tp.taux_prise_en_charge) if tp.taux_prise_en_charge else None
     return {
         "id": h.id, "acte_id": h.acte_id,
         "type_prestataire": type_prest,
@@ -312,6 +356,47 @@ def _tarif_on_create(new_tarif):
 
 
 # ---------------------------------------------------------------------------
+# TNS Hospitalisation price hooks
+# ---------------------------------------------------------------------------
+
+def _tns_hospi_save_price(hospi, data):
+    """Create or update the latest historique_tarifs entry for a TNS hospitalisation."""
+    base_remb = data.get("base_remboursement")
+    taux_pc = data.get("taux_prise_en_charge")
+    if base_remb is None and taux_pc is None:
+        return
+
+    # Try to update the latest entry
+    if hospi.historique_tarifs:
+        ht = hospi.historique_tarifs[0]
+        if base_remb is not None:
+            ht.base_remboursement = base_remb
+        if taux_pc is not None:
+            ht.taux_prise_en_charge = taux_pc
+    else:
+        # Create a new entry
+        ht = TnsHistoriqueTarifHospitalisation(
+            acte_hospitalisation_id=hospi.id,
+            base_remboursement=base_remb or 0,
+            taux_prise_en_charge=taux_pc or 0,
+            date_debut=date_type.today(),
+        )
+        db.session.add(ht)
+
+
+def _tns_hospi_on_create(item):
+    """After creating a TNS hospitalisation, save price if provided."""
+    data = request.get_json(silent=True) or {}
+    _tns_hospi_save_price(item, data)
+
+
+def _tns_hospi_on_update(item):
+    """After updating a TNS hospitalisation, save price if provided."""
+    data = request.get_json(silent=True) or {}
+    _tns_hospi_save_price(item, data)
+
+
+# ---------------------------------------------------------------------------
 # Model registry
 # ---------------------------------------------------------------------------
 
@@ -363,8 +448,15 @@ MODEL_REGISTRY = {
     "prestataires": {
         "model": Prestataire,
         "field_map": {
-            "code": "code", "name": "nom", "type": "type_prestataire",
-            "medical_region": "region", "status": "statut", "phone": "telephone",
+            "code": "code", "reference": "reference", "name": "nom",
+            "type": "type_prestataire", "sector": "secteur", "level": "niveau_soins",
+            "medical_region": "region", "medical_district": "district_sanitaire",
+            "status": "statut", "active": "actif",
+            "can_do_polyvalent_rea": "can_do_polyvalent_rea",
+            "phone": "telephone", "email": "email", "address": "adresse",
+            "insurance_number": "numero_employeur",
+            "bank_name": "banque", "account_number": "numero_compte",
+            "agency_code": "agence_code", "agency_name": "agence_nom",
             "extra_info": "extra_info",
         },
         "search_fields": ["code", "nom"],
@@ -407,6 +499,8 @@ MODEL_REGISTRY = {
                       "bed_min", "bed_max", "duree_sejour", "jour_debut", "jour_fin"],
         "search_fields": ["salle_hospitalisation", "type_commodite"],
         "to_dict": _tns_hospitalisation_to_dict,
+        "on_create": _tns_hospi_on_create,
+        "on_update": _tns_hospi_on_update,
     },
     "tns-produits": {
         "model": TnsProduitSante,
@@ -474,6 +568,40 @@ def _safe_set(item, field, value):
     setattr(item, field, value)
 
 
+_admin_logger = logging.getLogger(__name__)
+
+
+def _notify_subscribers(action, entity_type, record_id, record_data=None):
+    """Send a data change notification to all subscribed clients via the publisher service."""
+    try:
+        import requests as http_requests
+        publisher_url = os.getenv("PUBLISHER_URL", "http://localhost:8080")
+        api_key = os.getenv("API_KEY", "")
+        resp = http_requests.post(
+            f"{publisher_url}/publish/notify",
+            json={
+                "event_type": "data_change",
+                "action": action,
+                "model": entity_type,
+                "record_id": record_id,
+                "data": record_data,
+            },
+            headers={"X-API-Key": api_key},
+            timeout=5,
+        )
+        if resp.status_code == 200:
+            _admin_logger.info(
+                f"Notification sent: {entity_type}.{action} (id={record_id}) → {resp.json()}"
+            )
+        else:
+            _admin_logger.warning(
+                f"Notification failed: {entity_type}.{action} (id={record_id}) → "
+                f"status={resp.status_code} body={resp.text}"
+            )
+    except Exception as e:
+        _admin_logger.warning(f"Subscriber notification failed for {entity_type}.{action}: {e}")
+
+
 # ---------------------------------------------------------------------------
 # Generic CRUD registration
 # ---------------------------------------------------------------------------
@@ -486,6 +614,7 @@ def _register_crud(bp, name, config):
     search_fields = config["search_fields"]
     to_dict = config["to_dict"]
     on_create = config.get("on_create")
+    on_update = config.get("on_update")
 
     def _resolve_db_col(api_key):
         """Map an English API key to its French DB column name."""
@@ -569,7 +698,9 @@ def _register_crud(bp, name, config):
             on_create(item)
         _log_audit("create", name, item.id, data)
         db.session.commit()
-        return _resp(data=to_dict(item), message="Created", code=201)
+        item_dict = to_dict(item)
+        _notify_subscribers("create", name, item.id, item_dict)
+        return _resp(data=item_dict, message="Created", code=201)
 
     # UPDATE
     @bp.route(f"/{name}/<int:item_id>", methods=["PUT"], endpoint=f"admin_{name}_update")
@@ -599,9 +730,13 @@ def _register_crud(bp, name, config):
         if not user.has_any_role("admin", "manager"):
             item.publish_status = "pending"
 
+        if on_update:
+            on_update(item)
         _log_audit("update", name, item.id, {"old": old_values, "new": {k: data[k] for k in old_values if k in data}})
         db.session.commit()
-        return _resp(data=to_dict(item), message="Updated")
+        item_dict = to_dict(item)
+        _notify_subscribers("update", name, item.id, item_dict)
+        return _resp(data=item_dict, message="Updated")
 
     # DELETE
     @bp.route(f"/{name}/<int:item_id>", methods=["DELETE"], endpoint=f"admin_{name}_delete")
@@ -611,9 +746,11 @@ def _register_crud(bp, name, config):
         item = db.session.get(Model, item_id)
         if not item:
             return _resp(error="Not found", code=404)
+        item_id_copy = item.id
         _log_audit("delete", name, item.id)
         db.session.delete(item)
         db.session.commit()
+        _notify_subscribers("delete", name, item_id_copy)
         return _resp(message="Deleted")
 
     # PUBLISH (approve)
@@ -629,7 +766,9 @@ def _register_crud(bp, name, config):
         item.published_at = datetime.utcnow()
         _log_audit("publish", name, item.id)
         db.session.commit()
-        return _resp(data=to_dict(item), message="Published")
+        item_dict = to_dict(item)
+        _notify_subscribers("publish", name, item.id, item_dict)
+        return _resp(data=item_dict, message="Published")
 
     # REJECT (back to draft)
     @bp.route(f"/{name}/<int:item_id>/reject", methods=["POST"], endpoint=f"admin_{name}_reject")
@@ -643,7 +782,9 @@ def _register_crud(bp, name, config):
         item.publish_status = "draft"
         _log_audit("reject", name, item.id, {"reason": reason})
         db.session.commit()
-        return _resp(data=to_dict(item), message="Rejected to draft")
+        item_dict = to_dict(item)
+        _notify_subscribers("reject", name, item.id, item_dict)
+        return _resp(data=item_dict, message="Rejected to draft")
 
 
 # Register CRUD for all models
@@ -685,20 +826,26 @@ def batch_publish():
     data = request.get_json(silent=True) or {}
     items_spec = data.get("items", [])
     published = 0
+    published_items = []
     for spec in items_spec:
         model_name = spec.get("type")
         item_id = spec.get("id")
         if model_name not in MODEL_REGISTRY:
             continue
-        Model = MODEL_REGISTRY[model_name]["model"]
+        config = MODEL_REGISTRY[model_name]
+        Model = config["model"]
+        to_dict = config["to_dict"]
         item = db.session.get(Model, item_id)
         if item and hasattr(item, "publish_status"):
             item.publish_status = "published"
             item.published_by_id = g.current_user.id
             item.published_at = datetime.utcnow()
             _log_audit("publish", model_name, item.id)
+            published_items.append((model_name, item.id, to_dict(item)))
             published += 1
     db.session.commit()
+    for model_name, item_id, item_dict in published_items:
+        _notify_subscribers("publish", model_name, item_id, item_dict)
     return _resp(data={"published": published}, message=f"{published} record(s) published")
 
 
@@ -1319,3 +1466,457 @@ def import_patients():
         "errors": errors,
         "total_processed": created + updated,
     }, message=f"{created} cree(s), {updated} mis a jour")
+
+
+# ---------------------------------------------------------------------------
+# Subscribers management
+# ---------------------------------------------------------------------------
+
+def _subscriber_to_dict(s):
+    return {
+        "id": s.id,
+        "reply_exchange": s.reply_exchange,
+        "entity_type": s.entity_type,
+        "registered_at": s.registered_at.isoformat() if s.registered_at else None,
+        "last_notified_at": s.last_notified_at.isoformat() if s.last_notified_at else None,
+        "active": s.active,
+    }
+
+
+@admin_bp.route("/subscribers", methods=["GET"])
+@jwt_or_api_key_required
+@role_required("admin", "manager")
+def list_subscribers():
+    """List all subscribers, optionally filtered by exchange or entity_type."""
+    page = max(1, int(request.args.get("page", 1)))
+    page_size = min(100, max(1, int(request.args.get("page_size", 50))))
+    search = request.args.get("search", "").strip()
+    entity_filter = request.args.get("entity_type", "").strip()
+    active_filter = request.args.get("active", "").strip()
+
+    q = Subscriber.query
+    if search:
+        q = q.filter(Subscriber.reply_exchange.ilike(f"%{search}%"))
+    if entity_filter:
+        q = q.filter(Subscriber.entity_type == entity_filter)
+    if active_filter:
+        q = q.filter(Subscriber.active == (active_filter.lower() == "true"))
+
+    q = q.order_by(Subscriber.registered_at.desc())
+    total = q.count()
+    items = q.offset((page - 1) * page_size).limit(page_size).all()
+
+    return _resp(data={
+        "items": [_subscriber_to_dict(s) for s in items],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": max(1, (total + page_size - 1) // page_size),
+    })
+
+
+@admin_bp.route("/subscribers/summary", methods=["GET"])
+@jwt_or_api_key_required
+@role_required("admin", "manager")
+def subscribers_summary():
+    """Get a summary of subscribers grouped by exchange and entity type."""
+    # Group by reply_exchange
+    from sqlalchemy import func as sqla_func
+
+    exchanges = (
+        db.session.query(
+            Subscriber.reply_exchange,
+            sqla_func.count(Subscriber.id).label("subscription_count"),
+            sqla_func.max(Subscriber.registered_at).label("last_registered"),
+            sqla_func.max(Subscriber.last_notified_at).label("last_notified"),
+            sqla_func.bool_or(Subscriber.active).label("has_active"),
+        )
+        .group_by(Subscriber.reply_exchange)
+        .order_by(sqla_func.max(Subscriber.registered_at).desc())
+        .all()
+    )
+
+    clients = []
+    for ex in exchanges:
+        # Get entity types for this exchange
+        subs = Subscriber.query.filter_by(reply_exchange=ex.reply_exchange).all()
+        entities = [
+            {
+                "entity_type": s.entity_type,
+                "active": s.active,
+                "registered_at": s.registered_at.isoformat() if s.registered_at else None,
+                "last_notified_at": s.last_notified_at.isoformat() if s.last_notified_at else None,
+            }
+            for s in subs
+        ]
+        clients.append({
+            "reply_exchange": ex.reply_exchange,
+            "subscription_count": ex.subscription_count,
+            "last_registered": ex.last_registered.isoformat() if ex.last_registered else None,
+            "last_notified": ex.last_notified.isoformat() if ex.last_notified else None,
+            "has_active": bool(ex.has_active),
+            "entities": entities,
+        })
+
+    # Count by entity type
+    entity_counts = (
+        db.session.query(
+            Subscriber.entity_type,
+            sqla_func.count(Subscriber.id).label("count"),
+            sqla_func.sum(db.cast(Subscriber.active, db.Integer)).label("active_count"),
+        )
+        .group_by(Subscriber.entity_type)
+        .all()
+    )
+    by_entity = {
+        ec.entity_type: {"total": ec.count, "active": int(ec.active_count or 0)}
+        for ec in entity_counts
+    }
+
+    total_subscribers = Subscriber.query.count()
+    active_subscribers = Subscriber.query.filter_by(active=True).count()
+    unique_exchanges = db.session.query(
+        sqla_func.count(sqla_func.distinct(Subscriber.reply_exchange))
+    ).scalar() or 0
+
+    return _resp(data={
+        "clients": clients,
+        "by_entity": by_entity,
+        "total_subscribers": total_subscribers,
+        "active_subscribers": active_subscribers,
+        "unique_exchanges": unique_exchanges,
+    })
+
+
+@admin_bp.route("/subscribers/<int:sub_id>/deactivate", methods=["POST"])
+@jwt_or_api_key_required
+@role_required("admin", "manager")
+def deactivate_subscriber(sub_id):
+    """Deactivate a single subscriber."""
+    sub = db.session.get(Subscriber, sub_id)
+    if not sub:
+        return _resp(error="Subscriber not found", code=404)
+    sub.active = False
+    db.session.commit()
+    _log_audit("deactivate", "subscriber", sub_id, {
+        "reply_exchange": sub.reply_exchange,
+        "entity_type": sub.entity_type,
+    })
+    return _resp(data=_subscriber_to_dict(sub), message="Subscriber deactivated")
+
+
+@admin_bp.route("/subscribers/<int:sub_id>/activate", methods=["POST"])
+@jwt_or_api_key_required
+@role_required("admin", "manager")
+def activate_subscriber(sub_id):
+    """Re-activate a subscriber."""
+    sub = db.session.get(Subscriber, sub_id)
+    if not sub:
+        return _resp(error="Subscriber not found", code=404)
+    sub.active = True
+    sub.registered_at = datetime.utcnow()
+    db.session.commit()
+    _log_audit("activate", "subscriber", sub_id, {
+        "reply_exchange": sub.reply_exchange,
+        "entity_type": sub.entity_type,
+    })
+    return _resp(data=_subscriber_to_dict(sub), message="Subscriber activated")
+
+
+@admin_bp.route("/subscribers/exchange/<path:exchange_name>/deactivate", methods=["POST"])
+@jwt_or_api_key_required
+@role_required("admin", "manager")
+def deactivate_exchange(exchange_name):
+    """Deactivate all subscriptions for a given exchange (client)."""
+    count = Subscriber.query.filter_by(reply_exchange=exchange_name).update({"active": False})
+    db.session.commit()
+    _log_audit("deactivate_exchange", "subscriber", 0, {
+        "reply_exchange": exchange_name,
+        "count": count,
+    })
+    return _resp(data={"deactivated": count}, message=f"{count} subscription(s) deactivated")
+
+
+# ---------------------------------------------------------------------------
+# Data Import (chunked async with SSE progress)
+# ---------------------------------------------------------------------------
+
+import json
+import math
+import time
+import uuid
+
+from flask import Response, stream_with_context
+from import_service import (
+    import_jobs, parse_file, auto_map_columns, get_model_fields,
+    start_import, IMPORT_UPSERT_KEYS, _cleanup_old_jobs, _lock,
+)
+
+
+@admin_bp.route("/import/upload", methods=["POST"])
+@jwt_or_api_key_required
+@role_required("admin", "manager")
+def import_upload():
+    """Upload a file, parse it, auto-map columns, return preview."""
+    _cleanup_old_jobs()
+
+    if "file" not in request.files:
+        return _resp(error="Aucun fichier fourni", code=400)
+
+    file = request.files["file"]
+    if not file.filename:
+        return _resp(error="Nom de fichier vide", code=400)
+
+    model_slug = request.form.get("model", "").strip()
+    if model_slug not in MODEL_REGISTRY:
+        return _resp(error=f"Modèle inconnu: {model_slug}", code=400)
+    if model_slug not in IMPORT_UPSERT_KEYS:
+        return _resp(error=f"Import non supporté pour: {model_slug}", code=400)
+
+    chunk_size = int(request.form.get("chunk_size", 200))
+    chunk_size = max(50, min(1000, chunk_size))
+
+    try:
+        columns, rows = parse_file(file, file.filename)
+    except ValueError as e:
+        return _resp(error=str(e), code=400)
+    except Exception as e:
+        return _resp(error=f"Erreur de lecture du fichier: {str(e)[:200]}", code=400)
+
+    if not columns or not rows:
+        return _resp(error="Le fichier est vide ou ne contient pas de données", code=400)
+
+    # Auto-map columns
+    suggested_mapping = auto_map_columns(columns, model_slug, MODEL_REGISTRY)
+
+    # Get model field metadata
+    model_fields = get_model_fields(model_slug, MODEL_REGISTRY)
+
+    # Upsert keys (in API key form)
+    config = MODEL_REGISTRY[model_slug]
+    field_map = config.get("field_map")
+    upsert_keys_db = IMPORT_UPSERT_KEYS[model_slug]
+    if field_map:
+        reverse = {v: k for k, v in field_map.items()}
+        upsert_keys_api = [reverse.get(db_col, db_col) for db_col in upsert_keys_db]
+    else:
+        upsert_keys_api = list(upsert_keys_db)
+
+    # Create import job
+    import_id = str(uuid.uuid4())
+    job = {
+        "id": import_id,
+        "status": "ready",
+        "model": model_slug,
+        "filename": file.filename,
+        "total_rows": len(rows),
+        "chunk_size": chunk_size,
+        "processed": 0,
+        "created": 0,
+        "updated": 0,
+        "skipped": 0,
+        "errors": [],
+        "current_chunk": 0,
+        "total_chunks": max(1, math.ceil(len(rows) / chunk_size)),
+        "column_mapping": {},
+        "static_values": {},
+        "preview_rows": rows[:20],
+        "file_columns": columns,
+        "_raw_rows": rows,
+        "started_at": None,
+        "completed_at": None,
+        "progress_pct": 0.0,
+        "user_id": g.current_user.id,
+        "cancel_requested": False,
+    }
+    with _lock:
+        import_jobs[import_id] = job
+
+    return _resp(data={
+        "import_id": import_id,
+        "file_columns": columns,
+        "model_fields": model_fields,
+        "suggested_mapping": suggested_mapping,
+        "preview_rows": rows[:20],
+        "total_rows": len(rows),
+        "upsert_keys": upsert_keys_api,
+    }, message=f"{len(rows)} lignes détectées", code=200)
+
+
+@admin_bp.route("/import/<import_id>/start", methods=["POST"])
+@jwt_or_api_key_required
+@role_required("admin", "manager")
+def import_start(import_id):
+    """Start the actual import with finalized column mapping."""
+    job = import_jobs.get(import_id)
+    if not job:
+        return _resp(error="Import non trouvé", code=404)
+    if job["status"] not in ("ready",):
+        return _resp(error=f"Import ne peut pas être démarré (statut: {job['status']})", code=400)
+
+    data = request.get_json(silent=True) or {}
+    column_mapping = data.get("column_mapping", {})
+    static_values = data.get("static_values", {})  # {api_key: static_value}
+    if not column_mapping and not static_values:
+        return _resp(error="Mapping de colonnes ou valeurs statiques requis", code=400)
+
+    # Validate that upsert keys are mapped (via column_mapping or static_values)
+    model_slug = job["model"]
+    config = MODEL_REGISTRY[model_slug]
+    field_map_cfg = config.get("field_map")
+    upsert_keys_db = IMPORT_UPSERT_KEYS[model_slug]
+    if field_map_cfg:
+        reverse = {v: k for k, v in field_map_cfg.items()}
+        upsert_keys_api = [reverse.get(db_col, db_col) for db_col in upsert_keys_db]
+    else:
+        upsert_keys_api = list(upsert_keys_db)
+
+    mapped_targets = set(column_mapping.values())
+    static_keys = set(static_values.keys())
+    covered_keys = mapped_targets | static_keys
+    missing_keys = [k for k in upsert_keys_api if k not in covered_keys]
+    if missing_keys:
+        return _resp(
+            error=f"Clé(s) unique(s) non mappée(s): {', '.join(missing_keys)}",
+            code=400,
+        )
+
+    # Update chunk_size if provided
+    if "chunk_size" in data:
+        cs = int(data["chunk_size"])
+        job["chunk_size"] = max(50, min(1000, cs))
+        job["total_chunks"] = max(1, math.ceil(job["total_rows"] / job["chunk_size"]))
+
+    with _lock:
+        job["column_mapping"] = column_mapping
+        job["static_values"] = static_values
+        job["user_id"] = g.current_user.id
+
+    # Start background import
+    from flask import current_app
+    start_import(current_app._get_current_object(), import_id)
+
+    return _resp(data={
+        "import_id": import_id,
+        "status": "running",
+        "total_rows": job["total_rows"],
+        "total_chunks": job["total_chunks"],
+    }, message="Import démarré")
+
+
+@admin_bp.route("/import/<import_id>/progress", methods=["GET"])
+def import_progress(import_id):
+    """SSE endpoint for real-time import progress.
+    Auth via query param ?token=xxx (EventSource does not support custom headers).
+    """
+    # Manual JWT check from query param
+    from flask_jwt_extended import decode_token, get_jwt_identity
+    token = request.args.get("token", "")
+    if not token:
+        return _resp(error="Token requis", code=401)
+    try:
+        decoded = decode_token(token)
+        user_id = decoded.get("sub")
+        if not user_id:
+            return _resp(error="Token invalide", code=401)
+        user = db.session.get(User, int(user_id))
+        if not user or not user.has_any_role("admin", "manager"):
+            return _resp(error="Accès refusé", code=403)
+    except Exception:
+        return _resp(error="Token invalide ou expiré", code=401)
+
+    def generate():
+        last_processed = -1
+        while True:
+            job = import_jobs.get(import_id)
+            if not job:
+                yield f"data: {json.dumps({'error': 'not_found'})}\n\n"
+                break
+
+            current_processed = job["processed"]
+            status = job["status"]
+
+            # Only emit when something changed or terminal state
+            if current_processed != last_processed or status in ("completed", "failed", "cancelled"):
+                last_processed = current_processed
+                event = {
+                    "status": status,
+                    "processed": job["processed"],
+                    "total_rows": job["total_rows"],
+                    "created": job["created"],
+                    "updated": job["updated"],
+                    "skipped": job["skipped"],
+                    "error_count": len(job["errors"]),
+                    "current_chunk": job["current_chunk"],
+                    "total_chunks": job["total_chunks"],
+                    "progress_pct": job["progress_pct"],
+                    "recent_errors": job["errors"][-5:],
+                }
+                if status in ("completed", "failed", "cancelled"):
+                    event["errors"] = job["errors"]
+                    event["completed_at"] = job.get("completed_at")
+                    event["started_at"] = job.get("started_at")
+
+                yield f"data: {json.dumps(event, default=str)}\n\n"
+
+                if status in ("completed", "failed", "cancelled"):
+                    break
+
+            time.sleep(0.3)
+
+    return Response(
+        stream_with_context(generate()),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@admin_bp.route("/import/<import_id>/status", methods=["GET"])
+@jwt_or_api_key_required
+@role_required("admin", "manager")
+def import_status(import_id):
+    """Polling fallback for import progress."""
+    job = import_jobs.get(import_id)
+    if not job:
+        return _resp(error="Import non trouvé", code=404)
+
+    event = {
+        "status": job["status"],
+        "processed": job["processed"],
+        "total_rows": job["total_rows"],
+        "created": job["created"],
+        "updated": job["updated"],
+        "skipped": job["skipped"],
+        "error_count": len(job["errors"]),
+        "current_chunk": job["current_chunk"],
+        "total_chunks": job["total_chunks"],
+        "progress_pct": job["progress_pct"],
+        "recent_errors": job["errors"][-5:],
+    }
+    if job["status"] in ("completed", "failed", "cancelled"):
+        event["errors"] = job["errors"]
+        event["completed_at"] = job.get("completed_at")
+        event["started_at"] = job.get("started_at")
+
+    return _resp(data=event)
+
+
+@admin_bp.route("/import/<import_id>/cancel", methods=["POST"])
+@jwt_or_api_key_required
+@role_required("admin", "manager")
+def import_cancel(import_id):
+    """Cancel a running import."""
+    job = import_jobs.get(import_id)
+    if not job:
+        return _resp(error="Import non trouvé", code=404)
+    if job["status"] != "running":
+        return _resp(error="L'import n'est pas en cours", code=400)
+
+    with _lock:
+        job["cancel_requested"] = True
+
+    return _resp(message="Annulation demandée")
