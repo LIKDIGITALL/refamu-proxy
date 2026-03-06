@@ -18,15 +18,25 @@ import json
 
 
 SERVICES = {
-    "proxy": {
-        "image": "liksoft/refamu-cnss-proxy",
+    "api": {
+        "image": "liksoft/refamu-api",
         "context": ".",
         "dockerfile": "Dockerfile",
     },
     "web": {
-        "image": "liksoft/refamu-cnss-web",
+        "image": "liksoft/refamu-web",
         "context": "./web",
         "dockerfile": "Dockerfile",
+    },
+    "publisher": {
+        "image": "liksoft/refamu-publisher",
+        "context": ".",
+        "dockerfile": "Dockerfile.publisher",
+    },
+    "consumer": {
+        "image": "liksoft/refamu-consumer",
+        "context": ".",
+        "dockerfile": "Dockerfile.consumer",
     },
 }
 
