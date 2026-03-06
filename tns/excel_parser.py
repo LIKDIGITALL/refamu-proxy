@@ -223,8 +223,8 @@ class ExcelParser:
             return float(value)
         if isinstance(value, str):
             try:
-                # Gère les formats avec virgule ou point
-                value = value.replace(',', '.').replace(' ', '').strip()
+                # Gère les formats avec virgule, point et pourcentage
+                value = value.replace(',', '.').replace(' ', '').replace('%', '').strip()
                 return float(value) if value else None
             except ValueError:
                 return None
@@ -887,6 +887,18 @@ class ExcelParser:
                     if base_remb is not None and base_remb == 0:
                         base_remb = None
 
+                    # Détecter les section headers placés en col CODE au lieu de col LIBELLE
+                    # Ex: "SOINS INFIRMIERS ET ACTES MEDICAUX" en col A, col B vide
+                    import re as _re2
+                    if code and not libelle and base_remb is None:
+                        code_str = str(code).strip()
+                        # Un vrai code médical matche [A-Z]\d{2,3} (ex: S100, P152, Q300)
+                        is_real_code = bool(_re2.match(r'^[A-Z]\d{2,3}$', code_str))
+                        if not is_real_code and code_str.upper() != "CODE DE L'ACTE":
+                            # C'est un section header en col A
+                            libelle = code
+                            code = None
+
                     # Détecte les lignes de catégorie/sous-section (pas de code)
                     if libelle and code is None:
                         libelle_stripped = libelle.strip()
@@ -1028,7 +1040,7 @@ class ExcelParser:
                                     niv_pbr = self.parse_decimal(row.get(niv_cols.get('pbr_col'))) if 'pbr_col' in niv_cols else None
                                     niv_prix = self.parse_decimal(row.get(niv_cols.get('prix_col'))) if 'prix_col' in niv_cols else None
                                     niv_base = niv_pbr if niv_pbr is not None else niv_prix
-                                    # Traiter 0 comme None
+                                    # Traiter 0 comme None (acte non disponible pour ce niveau)
                                     if niv_base is not None and niv_base == 0:
                                         niv_base = None
                                     niveau_entry['base_remboursement'] = niv_base
