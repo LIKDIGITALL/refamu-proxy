@@ -38,6 +38,11 @@ SERVICES = {
         "context": ".",
         "dockerfile": "Dockerfile.consumer",
     },
+    "patient-consumer": {
+        "image": "liksoft/refamu-patient-consumer",
+        "context": ".",
+        "dockerfile": "Dockerfile.patient-consumer",
+    },
 }
 
 

@@ -1088,6 +1088,7 @@ def _patient_to_dict(p):
         "medical_history": p.medical_history,
         "sync_status": p.sync_status,
         "last_sync_date": p.last_sync_date.isoformat() if p.last_sync_date else None,
+        "source_instance": p.source_instance,
         "extra_info": p.extra_info,
         "created_at": p.created_at.isoformat() if p.created_at else None,
     }

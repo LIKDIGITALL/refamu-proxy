@@ -307,6 +307,7 @@ class Patient(db.Model):
     # Sync
     sync_status = db.Column(db.String(20), default="pending")
     last_sync_date = db.Column(db.DateTime, nullable=True)
+    source_instance = db.Column(db.String(100), nullable=True, index=True)
 
     # Extra
     extra_info = db.Column(db.JSON)

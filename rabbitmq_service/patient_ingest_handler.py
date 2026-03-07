@@ -1,0 +1,380 @@
+"""
+RefAMU Patient Ingest Handler
+===============================
+Handles incoming patient messages from CARDAMU instances.
+Performs upsert/delete/compliance operations on the patients table.
+"""
+
+import asyncio
+import logging
+import os
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+logger = logging.getLogger(__name__)
+
+# Fields that can be mapped directly from payload to Patient model
+PATIENT_FIELDS = [
+    "amu_number", "first_name", "last_name", "full_name",
+    "birth_date", "birth_place", "sex", "phone", "email", "address",
+    "citizenship", "regime", "is_tns", "branch", "branch_code",
+    "profile", "profile_code", "amu_profile", "member_type",
+    "card_number", "card_type", "insurance_number",
+    "employer_number", "employer_name",
+    "main_insured_name", "main_insured_card_number",
+    "family_id", "relation", "relation_code",
+    "active", "is_deceased", "is_compliant",
+    "state", "state_code", "blood_type", "medical_history",
+    "extra_info",
+]
+
+# Compliance-only fields (subset for partial update)
+COMPLIANCE_FIELDS = ["is_compliant", "state", "state_code", "active"]
+
+# Valid actions extracted from routing key
+VALID_ACTIONS = {"upsert", "delete", "compliance", "import"}
+
+
+def _patient_to_dict(p) -> dict:
+    """Serialize a Patient ORM object to dict."""
+    return {
+        "id": p.id,
+        "amu_number": p.amu_number,
+        "first_name": p.first_name,
+        "last_name": p.last_name,
+        "full_name": p.full_name,
+        "birth_date": p.birth_date.isoformat() if p.birth_date else None,
+        "birth_place": p.birth_place,
+        "sex": p.sex,
+        "phone": p.phone,
+        "email": p.email,
+        "address": p.address,
+        "citizenship": p.citizenship,
+        "regime": p.regime,
+        "is_tns": p.is_tns,
+        "branch": p.branch,
+        "branch_code": p.branch_code,
+        "profile": p.profile,
+        "profile_code": p.profile_code,
+        "amu_profile": p.amu_profile,
+        "member_type": p.member_type,
+        "card_number": p.card_number,
+        "card_type": p.card_type,
+        "insurance_number": p.insurance_number,
+        "employer_number": p.employer_number,
+        "employer_name": p.employer_name,
+        "main_insured_name": p.main_insured_name,
+        "main_insured_card_number": p.main_insured_card_number,
+        "family_id": p.family_id,
+        "relation": p.relation,
+        "relation_code": p.relation_code,
+        "active": p.active,
+        "is_deceased": p.is_deceased,
+        "is_compliant": p.is_compliant,
+        "state": p.state,
+        "state_code": p.state_code,
+        "blood_type": p.blood_type,
+        "medical_history": p.medical_history,
+        "sync_status": p.sync_status,
+        "last_sync_date": p.last_sync_date.isoformat() if p.last_sync_date else None,
+        "source_instance": p.source_instance,
+        "extra_info": p.extra_info,
+        "created_at": p.created_at.isoformat() if p.created_at else None,
+    }
+
+
+class PatientIngestHandler:
+    """Handles patient ingest messages from CARDAMU instances."""
+
+    def __init__(self, database_url: str, pool_size: int = 4):
+        self._database_url = database_url
+        self._app = None
+        self._executor = ThreadPoolExecutor(
+            max_workers=pool_size,
+            thread_name_prefix="patient-ingest",
+        )
+
+    def initialize(self):
+        """Create Flask app for SQLAlchemy context."""
+        os.environ["DATABASE_URL"] = self._database_url
+        from app import create_app
+        self._app = create_app()
+        logger.info("PatientIngestHandler: Flask app context initialized")
+
+    def shutdown(self):
+        self._executor.shutdown(wait=False)
+
+    async def _execute(self, func, *args, **kwargs) -> Any:
+        """Run a sync DB function in the thread pool with app context."""
+        loop = asyncio.get_event_loop()
+
+        def _run():
+            with self._app.app_context():
+                return func(*args, **kwargs)
+
+        return await loop.run_in_executor(self._executor, _run)
+
+    async def handle(self, routing_key: str, body: dict) -> dict:
+        """Handle an incoming patient message.
+
+        Args:
+            routing_key: e.g. "patient.sync.upsert"
+            body: Full message envelope with payload
+
+        Returns:
+            Response dict with status, action, and patient data
+        """
+        parts = routing_key.split(".")
+        action = parts[-1] if len(parts) >= 3 else None
+
+        if action not in VALID_ACTIONS:
+            return {
+                "status": "error",
+                "error": f"Unknown action: {action}",
+                "error_code": "INVALID_ACTION",
+            }
+
+        source_instance = body.get("source_instance", "unknown")
+        message_id = body.get("message_id", "unknown")
+        payload = body.get("payload", {})
+
+        logger.info(
+            f"[{message_id}] Processing patient.{action} from {source_instance}"
+        )
+
+        try:
+            if action == "upsert":
+                result = await self._execute(
+                    self._upsert_patient, payload, source_instance
+                )
+            elif action == "delete":
+                result = await self._execute(
+                    self._delete_patient, payload, source_instance
+                )
+            elif action == "compliance":
+                result = await self._execute(
+                    self._update_compliance, payload, source_instance
+                )
+            elif action == "import":
+                result = await self._execute(
+                    self._bulk_import, payload, source_instance
+                )
+            else:
+                return {
+                    "status": "error",
+                    "error": f"Unhandled action: {action}",
+                    "error_code": "UNHANDLED_ACTION",
+                }
+
+            return {
+                "status": "success",
+                "message_id": message_id,
+                "source_instance": source_instance,
+                **result,
+            }
+
+        except Exception as e:
+            logger.exception(
+                f"[{message_id}] Error processing patient.{action}: {e}"
+            )
+            return {
+                "status": "error",
+                "message_id": message_id,
+                "error": str(e),
+                "error_code": "INTERNAL_ERROR",
+            }
+
+    # ------------------------------------------------------------------
+    # Sync DB operations (run inside Flask app_context via ThreadPool)
+    # ------------------------------------------------------------------
+
+    def _upsert_patient(
+        self, payload: dict, source_instance: str
+    ) -> dict:
+        """Create or update a patient by amu_number."""
+        from models import Patient
+        from extensions import db
+
+        amu_number = payload.get("amu_number")
+        if not amu_number:
+            return {
+                "action": "upsert",
+                "error": "Missing required field: amu_number",
+                "error_code": "MISSING_AMU_NUMBER",
+                "status": "error",
+            }
+
+        patient = Patient.query.filter_by(amu_number=amu_number).first()
+        is_new = patient is None
+
+        if is_new:
+            patient = Patient(amu_number=amu_number)
+            db.session.add(patient)
+
+        # Map payload fields to model
+        for field in PATIENT_FIELDS:
+            if field in payload and field != "amu_number":
+                value = payload[field]
+                # Parse date strings
+                if field == "birth_date" and isinstance(value, str):
+                    try:
+                        from datetime import date
+                        value = date.fromisoformat(value)
+                    except (ValueError, TypeError):
+                        value = None
+                setattr(patient, field, value)
+
+        # Sync metadata
+        patient.sync_status = "synced"
+        patient.last_sync_date = datetime.now(timezone.utc)
+        patient.source_instance = source_instance
+        patient.publish_status = "published"
+
+        db.session.commit()
+
+        action_taken = "created" if is_new else "updated"
+        logger.info(
+            f"Patient {action_taken}: {amu_number} "
+            f"(regime={patient.regime}, source={source_instance})"
+        )
+
+        return {
+            "action": action_taken,
+            "amu_number": amu_number,
+            "patient_id": patient.id,
+            "patient": _patient_to_dict(patient),
+        }
+
+    def _delete_patient(self, payload: dict, source_instance: str) -> dict:
+        """Deactivate a patient (soft delete)."""
+        from models import Patient
+        from extensions import db
+
+        amu_number = payload.get("amu_number")
+        if not amu_number:
+            return {
+                "action": "delete",
+                "error": "Missing required field: amu_number",
+                "error_code": "MISSING_AMU_NUMBER",
+                "status": "error",
+            }
+
+        patient = Patient.query.filter_by(amu_number=amu_number).first()
+        if not patient:
+            return {
+                "action": "delete",
+                "error": f"Patient not found: {amu_number}",
+                "error_code": "NOT_FOUND",
+                "status": "error",
+            }
+
+        patient.active = False
+        patient.sync_status = "synced"
+        patient.last_sync_date = datetime.now(timezone.utc)
+        patient.source_instance = source_instance
+        db.session.commit()
+
+        logger.info(f"Patient deactivated: {amu_number} (source={source_instance})")
+
+        return {
+            "action": "deactivated",
+            "amu_number": amu_number,
+            "patient_id": patient.id,
+        }
+
+    def _update_compliance(self, payload: dict, source_instance: str) -> dict:
+        """Update only compliance/eligibility fields."""
+        from models import Patient
+        from extensions import db
+
+        amu_number = payload.get("amu_number")
+        if not amu_number:
+            return {
+                "action": "compliance",
+                "error": "Missing required field: amu_number",
+                "error_code": "MISSING_AMU_NUMBER",
+                "status": "error",
+            }
+
+        patient = Patient.query.filter_by(amu_number=amu_number).first()
+        if not patient:
+            return {
+                "action": "compliance",
+                "error": f"Patient not found: {amu_number}",
+                "error_code": "NOT_FOUND",
+                "status": "error",
+            }
+
+        for field in COMPLIANCE_FIELDS:
+            if field in payload:
+                setattr(patient, field, payload[field])
+
+        patient.sync_status = "synced"
+        patient.last_sync_date = datetime.now(timezone.utc)
+        patient.source_instance = source_instance
+        db.session.commit()
+
+        logger.info(
+            f"Patient compliance updated: {amu_number} "
+            f"(is_compliant={patient.is_compliant}, source={source_instance})"
+        )
+
+        return {
+            "action": "compliance_updated",
+            "amu_number": amu_number,
+            "patient_id": patient.id,
+            "is_compliant": patient.is_compliant,
+        }
+
+    def _bulk_import(
+        self, payload: Any, source_instance: str
+    ) -> dict:
+        """Bulk import patients. Payload is a list of patient dicts."""
+        if not isinstance(payload, list):
+            return {
+                "action": "import",
+                "error": "Payload must be a list of patient objects",
+                "error_code": "INVALID_PAYLOAD",
+                "status": "error",
+            }
+
+        created = 0
+        updated = 0
+        errors = []
+
+        for i, patient_data in enumerate(payload):
+            try:
+                result = self._upsert_patient(patient_data, source_instance)
+                if result.get("status") == "error":
+                    errors.append({
+                        "index": i,
+                        "amu_number": patient_data.get("amu_number"),
+                        "error": result.get("error"),
+                    })
+                elif result.get("action") == "created":
+                    created += 1
+                else:
+                    updated += 1
+            except Exception as e:
+                errors.append({
+                    "index": i,
+                    "amu_number": patient_data.get("amu_number"),
+                    "error": str(e),
+                })
+
+        logger.info(
+            f"Bulk import complete: created={created}, updated={updated}, "
+            f"errors={len(errors)} (source={source_instance})"
+        )
+
+        return {
+            "action": "imported",
+            "created": created,
+            "updated": updated,
+            "total": len(payload),
+            "errors": errors if errors else None,
+        }
