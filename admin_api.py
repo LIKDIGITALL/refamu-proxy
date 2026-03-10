@@ -635,16 +635,23 @@ def _register_crud(bp, name, config):
         filter_field = request.args.get("filter_field", "").strip()
         filter_value = request.args.get("filter_value", "").strip()
 
+        # Allowlisted columns for filtering (search_fields + field_map values)
+        allowed_filter_cols = set(search_fields or [])
+        if field_map:
+            allowed_filter_cols.update(field_map.values())
+
         q = Model.query
         if search and search_fields:
-            conditions = [getattr(Model, f).ilike(f"%{search}%") for f in search_fields if hasattr(Model, f)]
+            # Escape LIKE wildcards in user input
+            safe_search = search.replace("%", r"\%").replace("_", r"\_")
+            conditions = [getattr(Model, f).ilike(f"%{safe_search}%", escape="\\") for f in search_fields if hasattr(Model, f)]
             if conditions:
                 q = q.filter(or_(*conditions))
         if status_filter:
             q = q.filter(Model.publish_status == status_filter)
         if filter_field and filter_value:
             db_col = _resolve_db_col(filter_field)
-            if hasattr(Model, db_col):
+            if db_col in allowed_filter_cols and hasattr(Model, db_col):
                 q = q.filter(getattr(Model, db_col) == filter_value)
 
         total = q.count()
@@ -939,6 +946,14 @@ def create_user():
     requested = [r.strip() for r in roles.split(",")]
     if not all(r in valid_roles for r in requested):
         return _resp(error=f"Invalid roles. Valid: {', '.join(valid_roles)}", code=400)
+
+    # Privilege check: only admin can assign admin/manager roles
+    creator = g.current_user
+    privileged_roles = {"admin", "manager"}
+    if privileged_roles & set(requested) and not creator.has_any_role("admin"):
+        return _resp(
+            error="Only admin can assign admin or manager roles", code=403
+        )
 
     if User.query.filter_by(username=username).first():
         return _resp(error="Username already exists", code=409)
@@ -1647,10 +1662,15 @@ import time
 import uuid
 
 from flask import Response, stream_with_context
-from import_service import (
-    import_jobs, parse_file, auto_map_columns, get_model_fields,
-    start_import, IMPORT_UPSERT_KEYS, _cleanup_old_jobs, _lock,
-)
+try:
+    from import_service import (
+        import_jobs, parse_file, auto_map_columns, get_model_fields,
+        start_import, IMPORT_UPSERT_KEYS, _cleanup_old_jobs, _lock,
+    )
+except ImportError:
+    # Consumer services load admin_api via create_app() but don't need import
+    import_jobs = parse_file = auto_map_columns = get_model_fields = None
+    start_import = IMPORT_UPSERT_KEYS = _cleanup_old_jobs = _lock = None
 
 
 @admin_bp.route("/import/upload", methods=["POST"])
@@ -1666,6 +1686,17 @@ def import_upload():
     file = request.files["file"]
     if not file.filename:
         return _resp(error="Nom de fichier vide", code=400)
+
+    # File size limit (50 MB)
+    MAX_IMPORT_FILE_SIZE = 50 * 1024 * 1024
+    file.seek(0, 2)
+    file_size = file.tell()
+    file.seek(0)
+    if file_size > MAX_IMPORT_FILE_SIZE:
+        return _resp(
+            error=f"Fichier trop volumineux ({file_size // (1024*1024)} MB). Maximum: 50 MB",
+            code=400,
+        )
 
     model_slug = request.form.get("model", "").strip()
     if model_slug not in MODEL_REGISTRY:

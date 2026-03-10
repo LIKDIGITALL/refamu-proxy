@@ -17,7 +17,7 @@ COPY rabbitmq_service/requirements.txt ./rmq_requirements.txt
 RUN pip install --no-cache-dir -r app_requirements.txt -r rmq_requirements.txt
 
 # Copy main app code (needed for Flask context + models + _to_dict helpers)
-COPY app.py config.py extensions.py models.py db_api.py auth.py decorators.py admin_api.py api_docs.py backup_restore.py ./
+COPY app.py config.py extensions.py models.py db_api.py auth.py decorators.py admin_api.py api_docs.py backup_restore.py import_service.py ./
 COPY tns/ ./tns/
 COPY migrations/ ./migrations/
 

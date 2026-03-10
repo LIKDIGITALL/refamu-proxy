@@ -550,6 +550,16 @@ def create_app():
         start_backup_scheduler(app)
 
     # ------------------------------------------------------------------
+    # Startup security warnings for dangerous config defaults
+    # ------------------------------------------------------------------
+    if app.config.get("JWT_SECRET_KEY") == "change-me-in-production":
+        logger.warning("SECURITY: JWT_SECRET_KEY is using the default value. Set JWT_SECRET_KEY in your .env")
+    if "prestaplus:prestaplus" in app.config.get("SQLALCHEMY_DATABASE_URI", ""):
+        logger.warning("SECURITY: DATABASE_URL is using default credentials. Set DATABASE_URL in your .env")
+    if app.config.get("CORS_ORIGINS") == ["*"] or "*" in (app.config.get("CORS_ORIGINS") or []):
+        logger.warning("SECURITY: CORS_ORIGINS is set to '*'. Restrict origins in production via .env")
+
+    # ------------------------------------------------------------------
     # Route factory
     # ------------------------------------------------------------------
 

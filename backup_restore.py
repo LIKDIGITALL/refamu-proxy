@@ -247,6 +247,13 @@ def _parse_db_url() -> dict:
 
 def _get_table_counts() -> dict:
     """Get row counts for all application tables."""
+    # Validate table names against actual DB tables to prevent injection
+    try:
+        from sqlalchemy import inspect as sa_inspect
+        valid_tables = set(sa_inspect(db.engine).get_table_names())
+    except Exception:
+        valid_tables = None
+
     tables = [
         "users", "api_keys", "audit_logs", "search_logs",
         "actes_medicaux", "produits_pharmaceutiques", "tarifs",
@@ -260,6 +267,9 @@ def _get_table_counts() -> dict:
     ]
     counts = {}
     for table in tables:
+        if valid_tables is not None and table not in valid_tables:
+            counts[table] = -1
+            continue
         try:
             row = db.session.execute(
                 db.text(f"SELECT COUNT(*) FROM {table}")  # noqa: S608

@@ -38,6 +38,23 @@ COMPLIANCE_FIELDS = ["is_compliant", "state", "state_code", "active"]
 # Valid actions extracted from routing key
 VALID_ACTIONS = {"upsert", "delete", "compliance", "import"}
 
+# Maximum bulk import size
+MAX_BULK_SIZE = 5000
+
+# Field max lengths (must match DB column sizes)
+FIELD_MAX_LENGTHS = {
+    "amu_number": 50, "first_name": 100, "last_name": 100, "full_name": 200,
+    "birth_place": 200, "sex": 10, "phone": 50, "email": 150, "address": 500,
+    "citizenship": 100, "regime": 50, "branch": 100, "branch_code": 50,
+    "profile": 100, "profile_code": 50, "amu_profile": 100, "member_type": 50,
+    "card_number": 50, "card_type": 50, "insurance_number": 50,
+    "employer_number": 50, "employer_name": 200,
+    "main_insured_name": 200, "main_insured_card_number": 50,
+    "family_id": 50, "relation": 100, "relation_code": 50,
+    "state": 50, "state_code": 50, "blood_type": 10,
+    "source_instance": 100,
+}
+
 
 def _patient_to_dict(p) -> dict:
     """Serialize a Patient ORM object to dict."""
@@ -215,7 +232,7 @@ class PatientIngestHandler:
             patient = Patient(amu_number=amu_number)
             db.session.add(patient)
 
-        # Map payload fields to model
+        # Map payload fields to model (with length validation)
         for field in PATIENT_FIELDS:
             if field in payload and field != "amu_number":
                 value = payload[field]
@@ -226,6 +243,9 @@ class PatientIngestHandler:
                         value = date.fromisoformat(value)
                     except (ValueError, TypeError):
                         value = None
+                # Truncate strings exceeding max length
+                if isinstance(value, str) and field in FIELD_MAX_LENGTHS:
+                    value = value[:FIELD_MAX_LENGTHS[field]]
                 setattr(patient, field, value)
 
         # Sync metadata
@@ -339,6 +359,14 @@ class PatientIngestHandler:
                 "action": "import",
                 "error": "Payload must be a list of patient objects",
                 "error_code": "INVALID_PAYLOAD",
+                "status": "error",
+            }
+
+        if len(payload) > MAX_BULK_SIZE:
+            return {
+                "action": "import",
+                "error": f"Bulk import limited to {MAX_BULK_SIZE} records, got {len(payload)}",
+                "error_code": "BULK_SIZE_EXCEEDED",
                 "status": "error",
             }
 

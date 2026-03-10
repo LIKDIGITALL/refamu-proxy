@@ -13,7 +13,6 @@ services:
   # ---------- PostgreSQL ----------
   refamu-postgres:
     image: postgres:16-alpine
-    container_name: refamu-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-prestaplus}
@@ -21,8 +20,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-prestaplus}
     volumes:
       - pgdata:/var/lib/postgresql/data
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+    networks:
+      default:
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-prestaplus}"]
       interval: 10s
@@ -32,7 +31,6 @@ services:
   # ---------- Flask API ----------
   refamu-api:
     image: liksoft/refamu-api:${REFAMU_VERSION:-latest}
-    container_name: refamu-api
     restart: unless-stopped
     ports:
       - "${API_PORT:-5001}:5001"
@@ -59,6 +57,10 @@ services:
       - MASTER_PASSWORD=${MASTER_PASSWORD}
     volumes:
       - backups:/app/backups
+    networks:
+      default:
+        aliases:
+          - refamu-proxy
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5001/api/v1/health')\""]
       interval: 15s
@@ -69,7 +71,6 @@ services:
   # ---------- Consumer (PrestaPlus crawler) ----------
   refamu-crawler:
     image: liksoft/refamu-api:${REFAMU_VERSION:-latest}
-    container_name: refamu-crawler
     restart: unless-stopped
     depends_on:
       refamu-postgres:
@@ -87,11 +88,12 @@ services:
       - REQUEST_TIMEOUT=${REQUEST_TIMEOUT:-5}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - FLASK_APP=app.py
+    networks:
+      default:
 
   # ---------- Next.js Web UI ----------
   refamu-web:
     image: liksoft/refamu-web:${REFAMU_VERSION:-latest}
-    container_name: refamu-web
     restart: unless-stopped
     ports:
       - "${WEB_PORT:-3200}:3000"
@@ -99,15 +101,16 @@ services:
       refamu-api:
         condition: service_healthy
     environment:
-      - NEXT_PUBLIC_API_URL=http://refamu-api:5001
+      - NEXT_PUBLIC_API_URL=http://refamu-proxy:5001
       - MQ_CONSUMER_URL=http://refamu-rmq-consumer:8081
       - NEXT_PUBLIC_API_USER=${API_ADMIN_USER:-admin}
       - NEXT_PUBLIC_API_PASSWORD=${API_ADMIN_PASSWORD}
+    networks:
+      default:
 
   # ---------- RabbitMQ Publisher (notification dispatch) ----------
   refamu-rmq-publisher:
     image: liksoft/refamu-publisher:${REFAMU_VERSION:-latest}
-    container_name: refamu-rmq-publisher
     restart: unless-stopped
     depends_on:
       refamu-postgres:
@@ -121,8 +124,8 @@ services:
       - RABBITMQ_VHOST=${RABBITMQ_VHOST:-/}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - FLASK_APP=app.py
-    ports:
-      - "${PUBLISHER_PORT:-8080}:8080"
+    networks:
+      default:
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8080/health')\""]
       interval: 15s
@@ -133,7 +136,6 @@ services:
   # ---------- RabbitMQ Consumer (request/reply) ----------
   refamu-rmq-consumer:
     image: liksoft/refamu-consumer:${REFAMU_VERSION:-latest}
-    container_name: refamu-rmq-consumer
     restart: unless-stopped
     depends_on:
       refamu-postgres:
@@ -156,8 +158,8 @@ services:
       - DB_THREAD_POOL_SIZE=${DB_THREAD_POOL_SIZE:-4}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - FLASK_APP=app.py
-    ports:
-      - "${CONSUMER_MQ_PORT:-8081}:8081"
+    networks:
+      default:
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8081/health')\""]
       interval: 15s
@@ -168,7 +170,6 @@ services:
   # ---------- Patient Ingest Consumer (CARDAMU → RefAMU) ----------
   refamu-patient-consumer:
     image: liksoft/refamu-patient-consumer:${REFAMU_VERSION:-latest}
-    container_name: refamu-patient-consumer
     restart: unless-stopped
     depends_on:
       refamu-postgres:
@@ -187,8 +188,8 @@ services:
       - DB_THREAD_POOL_SIZE=${DB_THREAD_POOL_SIZE:-4}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - FLASK_APP=app.py
-    ports:
-      - "${PATIENT_CONSUMER_PORT:-8082}:8082"
+    networks:
+      default:
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8082/health')\""]
       interval: 15s

@@ -93,10 +93,11 @@ class PrixService:
             raise ValueError(f"Tarif prestataire {tarif_prestataire_id} non trouve")
 
         # Cloturer le prix actuel (celui sans date_fin)
+        # Use FOR UPDATE to prevent race condition with concurrent price updates
         prix_actuel = self.db.query(TnsHistoriquePrixActe).filter(
             TnsHistoriquePrixActe.tarif_prestataire_id == tarif_prestataire_id,
             TnsHistoriquePrixActe.date_fin.is_(None)
-        ).first()
+        ).with_for_update().first()
 
         if prix_actuel:
             prix_actuel.date_fin = data['date_debut'] - timedelta(days=1)

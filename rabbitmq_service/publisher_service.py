@@ -143,7 +143,7 @@ class RabbitMQPublisherService:
                     f"[vhost={self.vhost}] Published to exchange='{exchange_name}' | "
                     f"event_type={sanitized_message.get('event_type', 'unknown')} | "
                     f"model={sanitized_message.get('model', 'unknown')} | "
-                    f"content={message_body}"
+                    f"message_id={sanitized_message.get('message_id', 'unknown')}"
                 )
             except (json.JSONDecodeError, TypeError) as e:
                 error_msg = f"JSON serialization error for {exchange_name}: {e}"
@@ -183,8 +183,10 @@ class PublisherAPI:
         self.app.router.add_get('/exchanges', self.handle_list_exchanges)
 
     def _check_api_key(self, request) -> bool:
-        auth_token = request.headers.get('X-API-Key', '')
         expected = os.getenv('API_KEY', '')
+        if not expected:
+            return False
+        auth_token = request.headers.get('X-API-Key', '')
         return hmac.compare_digest(auth_token, expected)
 
     async def handle_publish(self, request):
