@@ -28,7 +28,7 @@ class ConsumerConfig:
     RABBITMQ_PORT = os.getenv("RABBITMQ_PORT", "5672")
     RABBITMQ_USER = os.getenv("RABBITMQ_USER", "guest")
     RABBITMQ_PASSWORD = os.getenv("RABBITMQ_PASSWORD", "guest")
-    RABBITMQ_VHOST = os.getenv("RABBITMQ_VHOST", "/")
+    RABBITMQ_VHOST = os.getenv("RABBITMQ_VHOST", "refamu")
     RABBITMQ_URL = os.getenv("RABBITMQ_URL", "amqp://guest:guest@localhost:5672/")
 
     # ---- Topic exchange name ----

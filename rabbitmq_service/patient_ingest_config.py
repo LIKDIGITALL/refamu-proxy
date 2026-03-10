@@ -29,7 +29,7 @@ class PatientIngestConfig:
     RABBITMQ_PORT = os.getenv("RABBITMQ_PORT", "5672")
     RABBITMQ_USER = os.getenv("RABBITMQ_USER", "guest")
     RABBITMQ_PASSWORD = os.getenv("RABBITMQ_PASSWORD", "guest")
-    RABBITMQ_VHOST = os.getenv("RABBITMQ_VHOST", "/")
+    RABBITMQ_VHOST = os.getenv("RABBITMQ_VHOST", "refamu")
     RABBITMQ_URL = os.getenv("RABBITMQ_URL", "amqp://guest:guest@localhost:5672/")
 
     # ---- Topic exchange for patient ingestion ----
@@ -50,6 +50,10 @@ class PatientIngestConfig:
             prefetch=int(os.getenv("PATIENT_BULK_INGEST_PREFETCH", "2")),
         ),
     ]
+
+    # ---- Bridge exchange for downstream Odoo instances ----
+    BRIDGE_EXCHANGE = os.getenv("BRIDGE_EXCHANGE", "siamu.bridge")
+    BRIDGE_ENABLED = os.getenv("BRIDGE_ENABLED", "true").lower() in ("true", "1", "yes")
 
     # ---- Database ----
     DATABASE_URL = os.getenv(

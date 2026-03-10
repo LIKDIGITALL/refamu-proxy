@@ -175,6 +175,7 @@ class PatientIngestService:
                 # Notify downstream subscribers of the patient change
                 if response.get("status") == "success":
                     await self._notify_subscribers(response)
+                    await self._publish_to_bridge(response)
 
                 self.metrics[lane]["processed"] += 1
 
@@ -244,6 +245,89 @@ class PatientIngestService:
             )
         except Exception as e:
             logger.error(f"Failed to notify subscribers: {e}")
+
+    async def _publish_to_bridge(self, response: dict):
+        """Publish patient data to siamu.bridge TOPIC exchange.
+
+        This ensures downstream Odoo prestataire instances receive
+        patient updates via the bridge consumer (refdata.patient.synced).
+        """
+        if not self.config.BRIDGE_ENABLED:
+            return
+
+        action = response.get("action", "")
+        patient_data = response.get("patient")
+        patient_id = response.get("patient_id")
+
+        # Only publish for create/update actions with patient data
+        if action in ("imported",) or not patient_data:
+            return
+
+        try:
+            # Build bridge refdata message matching the format expected by
+            # ReferenceDataHandler.on_refdata_synced in siamu_bridge
+            bridge_message = {
+                'event_type': 'refdata_sync',
+                'routing_key': 'refdata.patient.synced',
+                'payload': {
+                    'entity_type': 'patient',
+                    'records': [{
+                        'external_id': str(patient_id),
+                        'name': patient_data.get('amu_number', ''),
+                        'first_name': patient_data.get('first_name', ''),
+                        'last_name': patient_data.get('last_name', ''),
+                        'full_name': patient_data.get('full_name', ''),
+                        'birth_date': patient_data.get('birth_date') or False,
+                        'birth_place': patient_data.get('birth_place', ''),
+                        'sex': patient_data.get('sex', ''),
+                        'phone': patient_data.get('phone', ''),
+                        'email': patient_data.get('email', ''),
+                        'address': patient_data.get('address', ''),
+                        'citizenship': patient_data.get('citizenship', ''),
+                        'card_number': patient_data.get('card_number', ''),
+                        'card_type': patient_data.get('card_type', ''),
+                        'insurance_number': patient_data.get('insurance_number', ''),
+                        'amu_profile': patient_data.get('amu_profile', ''),
+                        'profile': patient_data.get('profile', ''),
+                        'profile_code': patient_data.get('profile_code', ''),
+                        'branch': patient_data.get('branch', ''),
+                        'branch_code': patient_data.get('branch_code', ''),
+                        'member_type': patient_data.get('member_type', ''),
+                        'regime': patient_data.get('regime', 'cnss'),
+                        'is_tns': patient_data.get('is_tns', False),
+                        'state': patient_data.get('state', ''),
+                        'state_code': patient_data.get('state_code', ''),
+                        'active': patient_data.get('active', True),
+                        'is_deceased': patient_data.get('is_deceased', False),
+                        'is_compliant': patient_data.get('is_compliant', False),
+                        'employer_number': patient_data.get('employer_number', ''),
+                        'employer_name': patient_data.get('employer_name', ''),
+                        'main_insured_name': patient_data.get('main_insured_name', ''),
+                        'main_insured_card_number': patient_data.get('main_insured_card_number', ''),
+                        'family_id': patient_data.get('family_id') or 0,
+                        'relation': patient_data.get('relation', ''),
+                        'relation_code': patient_data.get('relation_code', ''),
+                    }],
+                },
+            }
+
+            result = await self.publisher.publish_to_topic(
+                self.config.BRIDGE_EXCHANGE,
+                'refdata.patient.synced',
+                bridge_message,
+            )
+            if result.get('success'):
+                logger.info(
+                    f"Bridge: published patient {patient_data.get('amu_number')} "
+                    f"to {self.config.BRIDGE_EXCHANGE}/refdata.patient.synced"
+                )
+            else:
+                logger.warning(
+                    f"Bridge: failed to publish patient "
+                    f"{patient_data.get('amu_number')}: {result.get('error')}"
+                )
+        except Exception as e:
+            logger.error(f"Bridge publish error: {e}")
 
     async def stop(self):
         """Graceful shutdown."""

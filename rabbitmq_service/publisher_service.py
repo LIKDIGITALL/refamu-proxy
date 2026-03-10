@@ -29,7 +29,7 @@ class RabbitMQPublisherService:
             rabbitmq_port = os.getenv('RABBITMQ_PORT', '5672')
             rabbitmq_user = os.getenv('RABBITMQ_USER', 'guest')
             rabbitmq_password = os.getenv('RABBITMQ_PASSWORD', 'guest')
-            rabbitmq_vhost = os.getenv('RABBITMQ_VHOST', '/').strip('/')
+            rabbitmq_vhost = os.getenv('RABBITMQ_VHOST', 'refamu').strip('/')
 
             # URL-encode the vhost (especially important if it contains special characters)
             # For default vhost '/', encode as %2F; for named vhosts, encode as-is
@@ -67,7 +67,11 @@ class RabbitMQPublisherService:
             logger.error(f"Failed to connect to RabbitMQ: {e}")
             raise
     
-    async def declare_exchange(self, exchange_name: str) -> aio_pika.Exchange:
+    async def declare_exchange(
+        self,
+        exchange_name: str,
+        exchange_type: aio_pika.ExchangeType = aio_pika.ExchangeType.FANOUT,
+    ) -> aio_pika.Exchange:
         if not self.channel or self.channel.is_closed:
             if not self.connection or self.connection.is_closed:
                 await self.connect()
@@ -76,11 +80,11 @@ class RabbitMQPublisherService:
         if exchange_name not in self.exchanges:
             exchange = await self.channel.declare_exchange(
                 exchange_name,
-                aio_pika.ExchangeType.FANOUT,
+                exchange_type,
                 durable=True
             )
             self.exchanges[exchange_name] = exchange
-            logger.info(f"Exchange declared: {exchange_name}")
+            logger.info(f"Exchange declared: {exchange_name} ({exchange_type.value})")
         return self.exchanges[exchange_name]
     
     def sanitize_message(self, message: Dict[str, Any]) -> Dict[str, Any]:
@@ -164,6 +168,44 @@ class RabbitMQPublisherService:
             'errors': errors
         }
     
+    async def publish_to_topic(
+        self,
+        exchange_name: str,
+        routing_key: str,
+        message: Dict[str, Any],
+    ) -> dict:
+        """Publish a message to a TOPIC exchange with a specific routing key."""
+        if not self.connection or self.connection.is_closed:
+            await self.connect()
+
+        sanitized = self.sanitize_message(message)
+        try:
+            exchange = await self.declare_exchange(
+                exchange_name, aio_pika.ExchangeType.TOPIC
+            )
+            body = json.dumps({
+                **sanitized,
+                'timestamp': datetime.now(timezone.utc).isoformat(),
+            })
+            await exchange.publish(
+                aio_pika.Message(
+                    body=body.encode(),
+                    content_type='application/json',
+                    delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
+                ),
+                routing_key=routing_key,
+            )
+            logger.info(
+                f"Published to exchange='{exchange_name}' "
+                f"routing_key='{routing_key}'"
+            )
+            return {'success': True}
+        except Exception as e:
+            logger.error(
+                f"Failed to publish to {exchange_name}/{routing_key}: {e}"
+            )
+            return {'success': False, 'error': str(e)}
+
     async def close(self):
         if self.connection:
             await self.connection.close()
