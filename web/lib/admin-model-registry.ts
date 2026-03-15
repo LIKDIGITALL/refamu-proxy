@@ -30,7 +30,7 @@ export interface ModelConfig {
   slug: string;
   label: string;
   labelPlural: string;
-  group: 'cnss' | 'tns' | 'patients' | 'referentiels';
+  group: 'cnss' | 'tns' | 'patients' | 'referentiels' | 'medical';
   columns: ColumnDef[];
   formFields: FormFieldDef[];
   searchPlaceholder: string;
@@ -40,6 +40,8 @@ export interface ModelConfig {
   categoryField?: string;
   categoryEndpoint?: string;
   categoryLabel?: string;
+  /** Whether deletion is allowed (default: true) */
+  canDelete?: boolean;
 }
 
 export const MODEL_REGISTRY: Record<string, ModelConfig> = {
@@ -402,21 +404,67 @@ export const MODEL_REGISTRY: Record<string, ModelConfig> = {
       { key: 'insurance_number', label: 'N\u00b0 Assurance', type: 'text' },
       { key: 'employer_number', label: 'N\u00b0 Employeur', type: 'text' },
       { key: 'employer_name', label: 'Nom employeur', type: 'text' },
-      { key: 'main_insured_name', label: 'Assure principal', type: 'text' },
-      { key: 'main_insured_card_number', label: 'N\u00b0 Carte assure principal', type: 'text' },
-      { key: 'family_id', label: 'ID Famille', type: 'number' },
-      { key: 'relation', label: 'Relation', type: 'text' },
       { key: 'active', label: 'Actif', type: 'boolean' },
       { key: 'is_deceased', label: 'Decede', type: 'boolean' },
       { key: 'is_compliant', label: 'Conforme', type: 'boolean' },
-      { key: 'blood_type', label: 'Groupe sanguin', type: 'select', options: ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'] },
-      { key: 'medical_history', label: 'Antecedents medicaux', type: 'textarea' },
-      { key: 'extra_info', label: 'Info supplementaire', type: 'json' },
     ],
     searchPlaceholder: 'Rechercher par N\u00b0 AMU, nom ou prenom...',
     categoryField: 'regime',
     categoryEndpoint: '/api/v2/db/patients/regimes',
     categoryLabel: 'Regime',
+    canDelete: false,
+  },
+  diseases: {
+    slug: 'diseases',
+    label: 'Pathologie',
+    labelPlural: 'Pathologies',
+    group: 'medical',
+    columns: [
+      { key: 'code', label: 'Code' },
+      { key: 'name', label: 'Libellé' },
+      { key: 'description', label: 'Chapitre' },
+      { key: 'is_longterm', label: 'Chronique', type: 'boolean' },
+      { key: 'active', label: 'Actif', type: 'boolean' },
+      { key: 'publish_status', label: 'Publication' },
+    ],
+    formFields: [
+      { key: 'code', label: 'Code', type: 'text', required: true },
+      { key: 'name', label: 'Libellé', type: 'text', required: true },
+      { key: 'description', label: 'Chapitre / Description', type: 'textarea' },
+      { key: 'icd_version', label: 'Version CIM', type: 'select', options: ['icd10', 'icd11'] },
+      { key: 'icd_year', label: 'Année CIM', type: 'number' },
+      { key: 'symptoms', label: 'Symptômes', type: 'textarea' },
+      { key: 'treatment', label: 'Traitement', type: 'textarea' },
+      { key: 'prevention', label: 'Prévention', type: 'textarea' },
+      { key: 'complications', label: 'Complications', type: 'textarea' },
+      { key: 'is_longterm', label: 'Maladie chronique (ALD)', type: 'boolean' },
+      { key: 'active', label: 'Actif', type: 'boolean' },
+      { key: 'extra_info', label: 'Info supplémentaire', type: 'json' },
+    ],
+    searchPlaceholder: 'Rechercher par code ou libellé...',
+  },
+  ald: {
+    slug: 'ald',
+    label: 'ALD',
+    labelPlural: 'ALD (Affections Longue Durée)',
+    group: 'medical',
+    columns: [
+      { key: 'code', label: 'Code' },
+      { key: 'name', label: 'Libellé' },
+      { key: 'disease_code', label: 'Code pathologie' },
+      { key: 'is_longterm', label: 'Chronique', type: 'boolean' },
+      { key: 'active', label: 'Actif', type: 'boolean' },
+      { key: 'publish_status', label: 'Publication' },
+    ],
+    formFields: [
+      { key: 'code', label: 'Code', type: 'text', required: true },
+      { key: 'name', label: 'Libellé', type: 'text', required: true },
+      { key: 'disease_code', label: 'Code pathologie liée', type: 'text' },
+      { key: 'is_longterm', label: 'Maladie chronique', type: 'boolean' },
+      { key: 'active', label: 'Actif', type: 'boolean' },
+      { key: 'extra_info', label: 'Info supplémentaire', type: 'json' },
+    ],
+    searchPlaceholder: 'Rechercher par code ou libellé...',
   },
 };
 
@@ -424,6 +472,6 @@ export function getModelConfig(slug: string): ModelConfig | undefined {
   return MODEL_REGISTRY[slug];
 }
 
-export function getModelsByGroup(group: 'cnss' | 'tns' | 'patients' | 'referentiels'): ModelConfig[] {
+export function getModelsByGroup(group: 'cnss' | 'tns' | 'patients' | 'referentiels' | 'medical'): ModelConfig[] {
   return Object.values(MODEL_REGISTRY).filter((m) => m.group === group);
 }

@@ -251,4 +251,32 @@ export async function getPrescripteursCorps() {
   return res.data.data;
 }
 
+// ---------------------------------------------------------------------------
+// Diseases (Pathologies)
+// ---------------------------------------------------------------------------
+
+export async function getDiseases(params: Record<string, string | number> = {}) {
+  const res = await api.get<ApiResponse<PaginatedResponse<Record<string, unknown>>>>('/api/v2/db/diseases', { params });
+  return res.data.data;
+}
+
+export async function getDisease(code: string) {
+  const res = await api.get<ApiResponse<Record<string, unknown>>>(`/api/v2/db/diseases/${code}`);
+  return res.data.data;
+}
+
+// ---------------------------------------------------------------------------
+// ALD (Affections Longue Durée)
+// ---------------------------------------------------------------------------
+
+export async function getAlds(params: Record<string, string | number> = {}) {
+  const res = await api.get<ApiResponse<PaginatedResponse<Record<string, unknown>>>>('/api/v2/db/ald', { params });
+  return res.data.data;
+}
+
+export async function getAld(code: string) {
+  const res = await api.get<ApiResponse<Record<string, unknown>>>(`/api/v2/db/ald/${code}`);
+  return res.data.data;
+}
+
 export default api;

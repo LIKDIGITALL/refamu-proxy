@@ -14,6 +14,8 @@ import {
   UserCheck,
   FolderTree,
   UserRound,
+  HeartPulse,
+  ShieldCheck,
 } from 'lucide-react';
 import { useAdminAuth } from './context';
 import { adminList, adminGetPending } from '@/lib/admin-api';
@@ -33,6 +35,8 @@ const modelIcons: Record<string, typeof Stethoscope> = {
   'tns-produits': Pill,
   'tns-groupes': FolderTree,
   patients: UserRound,
+  diseases: HeartPulse,
+  ald: ShieldCheck,
 };
 
 export default function AdminDashboardPage() {
@@ -74,6 +78,7 @@ export default function AdminDashboardPage() {
   const tnsModels = Object.entries(MODEL_REGISTRY).filter(([, c]) => c.group === 'tns');
   const patientsModels = Object.entries(MODEL_REGISTRY).filter(([, c]) => c.group === 'patients');
   const referentielsModels = Object.entries(MODEL_REGISTRY).filter(([, c]) => c.group === 'referentiels');
+  const medicalModels = Object.entries(MODEL_REGISTRY).filter(([, c]) => c.group === 'medical');
 
   return (
     <div className="space-y-6">
@@ -181,6 +186,39 @@ export default function AdminDashboardPage() {
                 <div className="flex items-center justify-between mb-3">
                   <div className="w-10 h-10 rounded-lg bg-blue-50 flex items-center justify-center">
                     <Icon className="w-5 h-5 text-blue-600" />
+                  </div>
+                  {pendingCount > 0 && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700">
+                      {pendingCount} en attente
+                    </span>
+                  )}
+                </div>
+                <p className="text-sm font-medium text-gray-900">{config.labelPlural}</p>
+                <p className="text-2xl font-bold text-gray-900 mt-1">
+                  {loading ? '...' : (counts[slug] ?? 0).toLocaleString('fr-FR')}
+                </p>
+              </Link>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Medical (Diseases, ALD) */}
+      <div>
+        <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide mb-3">Données Médicales</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {medicalModels.map(([slug, config]) => {
+            const Icon = modelIcons[slug] || Database;
+            const pendingCount = pending[slug]?.count || 0;
+            return (
+              <Link
+                key={slug}
+                href={`/admin/data/${slug}`}
+                className="bg-white rounded-xl border border-gray-200 p-4 hover:shadow-md transition-shadow"
+              >
+                <div className="flex items-center justify-between mb-3">
+                  <div className="w-10 h-10 rounded-lg bg-rose-50 flex items-center justify-center">
+                    <Icon className="w-5 h-5 text-rose-600" />
                   </div>
                   {pendingCount > 0 && (
                     <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700">

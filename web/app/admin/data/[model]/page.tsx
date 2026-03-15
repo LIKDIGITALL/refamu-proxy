@@ -310,7 +310,7 @@ export default function AdminDataModelPage() {
                             </button>
                           )}
 
-                        {hasRole('admin', 'manager') && (
+                        {hasRole('admin', 'manager') && config.canDelete !== false && (
                           <button
                             type="button"
                             title="Supprimer"

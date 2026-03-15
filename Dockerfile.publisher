@@ -26,6 +26,7 @@ COPY rabbitmq_service/publisher_service.py ./
 COPY rabbitmq_service/subscriber_registry.py ./
 COPY rabbitmq_service/notification_service.py ./
 COPY rabbitmq_service/healthcheck.py ./
+COPY rabbitmq_service/message_logger.py ./
 
 # Non-root user
 RUN useradd -m -u 1000 publisher && chown -R publisher:publisher /app

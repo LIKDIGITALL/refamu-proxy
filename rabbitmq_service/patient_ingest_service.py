@@ -96,7 +96,7 @@ class PatientIngestService:
         self.handler.initialize()
         self.subscriber_registry.set_app(self.handler._app)
         self.notification_service = NotificationService(
-            self.publisher, self.subscriber_registry
+            self.publisher, self.subscriber_registry, app=self.handler._app
         )
         logger.info("Database handler ready")
 
@@ -167,6 +167,25 @@ class PatientIngestService:
 
                 # Process
                 response = await self.handler.handle(routing_key, body)
+
+                action = response.get("action", "unknown")
+                amu = response.get("amu_number", "")
+                status = response.get("status", "error")
+
+                # Log received message
+                self._log(
+                    direction="received",
+                    exchange=self.config.EXCHANGE_NAME,
+                    routing_key=routing_key,
+                    entity_type="patients",
+                    action=action,
+                    record_id=amu,
+                    source_instance=source_instance,
+                    status=status,
+                    message_id=message_id,
+                    payload_summary=f"patient.{action} amu={amu} from {source_instance}",
+                    error_message=response.get("error") if status == "error" else None,
+                )
 
                 # Publish ACK to source if reply_exchange provided
                 if reply_exchange:
@@ -316,18 +335,52 @@ class PatientIngestService:
                 'refdata.patient.synced',
                 bridge_message,
             )
+            amu = patient_data.get('amu_number', '')
             if result.get('success'):
                 logger.info(
-                    f"Bridge: published patient {patient_data.get('amu_number')} "
+                    f"Bridge: published patient {amu} "
                     f"to {self.config.BRIDGE_EXCHANGE}/refdata.patient.synced"
                 )
+                self._log(
+                    direction="sent",
+                    exchange=self.config.BRIDGE_EXCHANGE,
+                    routing_key="refdata.patient.synced",
+                    entity_type="patients",
+                    action=action,
+                    record_id=amu,
+                    destination=self.config.BRIDGE_EXCHANGE,
+                    status="success",
+                    payload_summary=f"bridge patient.{action} amu={amu}",
+                )
             else:
+                err = result.get('error', '')
                 logger.warning(
-                    f"Bridge: failed to publish patient "
-                    f"{patient_data.get('amu_number')}: {result.get('error')}"
+                    f"Bridge: failed to publish patient {amu}: {err}"
+                )
+                self._log(
+                    direction="sent",
+                    exchange=self.config.BRIDGE_EXCHANGE,
+                    routing_key="refdata.patient.synced",
+                    entity_type="patients",
+                    action=action,
+                    record_id=amu,
+                    destination=self.config.BRIDGE_EXCHANGE,
+                    status="error",
+                    error_message=str(err)[:500],
+                    payload_summary=f"bridge patient.{action} amu={amu}",
                 )
         except Exception as e:
             logger.error(f"Bridge publish error: {e}")
+
+    def _log(self, **kwargs):
+        """Persist a message log entry."""
+        if not self.handler._app:
+            return
+        try:
+            from message_logger import log_message
+            log_message(self.handler._app, **kwargs)
+        except Exception as e:
+            logger.debug(f"Message log skipped: {e}")
 
     async def stop(self):
         """Graceful shutdown."""

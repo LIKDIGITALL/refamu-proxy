@@ -156,13 +156,41 @@ class RabbitMQConsumerService:
                 # Process request
                 response = await self.request_handler.handle(routing_key, body)
 
+                status = response.get("status", "error")
+
+                # Log received request
+                self._log(
+                    direction="received",
+                    exchange=self.config.EXCHANGE_NAME,
+                    routing_key=routing_key,
+                    entity_type=self._entity_from_rk(routing_key),
+                    action=self._action_from_rk(routing_key),
+                    source_instance=reply_exchange or "unknown",
+                    status=status,
+                    message_id=request_id,
+                    payload_summary=f"{routing_key} from {reply_exchange}",
+                    error_message=response.get("error") if status == "error" else None,
+                )
+
                 # Auto-register subscriber on successful response
-                if reply_exchange and response.get("status") == "success":
+                if reply_exchange and status == "success":
                     self._register_subscriber(reply_exchange, routing_key)
 
                 # Publish response
                 if reply_exchange:
                     await self._publish_reply(response, reply_exchange, request_id)
+                    # Log sent reply
+                    self._log(
+                        direction="sent",
+                        exchange=reply_exchange,
+                        routing_key=routing_key,
+                        entity_type=self._entity_from_rk(routing_key),
+                        action="reply",
+                        destination=reply_exchange,
+                        status="success",
+                        message_id=request_id,
+                        payload_summary=f"reply to {routing_key}",
+                    )
                 else:
                     logger.warning(
                         f"[{request_id}] No reply_exchange — response discarded"
@@ -176,6 +204,29 @@ class RabbitMQConsumerService:
             except Exception as e:
                 logger.exception(f"[{lane}] Error processing {routing_key}: {e}")
                 self.metrics[lane]["errors"] += 1
+
+    @staticmethod
+    def _entity_from_rk(routing_key: str) -> str:
+        """Extract entity type from routing key like 'refamu.fast.acte.get'."""
+        parts = routing_key.split(".")
+        return parts[2] if len(parts) >= 3 else routing_key
+
+    @staticmethod
+    def _action_from_rk(routing_key: str) -> str:
+        """Extract action from routing key like 'refamu.fast.acte.get'."""
+        parts = routing_key.split(".")
+        return parts[3] if len(parts) >= 4 else "unknown"
+
+    def _log(self, **kwargs):
+        """Persist a message log entry."""
+        app = getattr(self.data_provider, '_app', None)
+        if not app:
+            return
+        try:
+            from message_logger import log_message
+            log_message(app, **kwargs)
+        except Exception as e:
+            logger.debug(f"Message log skipped: {e}")
 
     def _register_subscriber(self, reply_exchange: str, routing_key: str):
         """Extract entity from routing key and register the client as subscriber."""

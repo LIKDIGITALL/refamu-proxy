@@ -35,6 +35,67 @@ PATIENT_FIELDS = [
 # Compliance-only fields (subset for partial update)
 COMPLIANCE_FIELDS = ["is_compliant", "state", "state_code", "active"]
 
+# Instance filter check function
+def check_instance_filter(payload: dict, source_instance: str) -> tuple[bool, str]:
+    """
+    Check if patient should be processed based on instance filters.
+
+    Args:
+        payload: Patient data
+        source_instance: Source CARDAMU instance
+
+    Returns:
+        (should_process, reason)
+    """
+    try:
+        from models import RegimeConfig, InstanceFilter
+        from flask import current_app
+
+        # Check if regime exists in payload, if not create from source
+        regime = payload.get("regime", "")
+        if not regime and source_instance:
+            # Try to infer regime from source
+            regime_config = RegimeConfig.get_by_source(source_instance)
+            if regime_config:
+                regime = regime_config.code
+                payload["regime"] = regime
+            else:
+                # Default to cnss if no mapping found
+                regime = "cnss"
+                payload["regime"] = regime
+
+        # Get all active instance filters
+        instances = InstanceFilter.query.filter_by(is_active=True).all()
+
+        if not instances:
+            # No filters configured - process all
+            return True, "no_filters"
+
+        # Check if patient matches any instance filter
+        patient_data = {
+            "source_instance": source_instance,
+            "regime": regime,
+        }
+
+        matching_instances = []
+        for instance in instances:
+            if instance.can_receive_patient(patient_data):
+                matching_instances.append(instance.instance_code)
+
+        if matching_instances:
+            # Store which instances should receive this patient
+            payload["_target_instances"] = matching_instances
+            return True, f"matched: {', '.join(matching_instances)}"
+
+        # No matching instance filter - skip
+        return False, f"no_matching_filter: source={source_instance}, regime={regime}"
+
+    except Exception as e:
+        # On error, allow processing (fail open)
+        logger.warning(f"Instance filter check failed: {e}, allowing processing")
+        return True, f"error: {e}"
+
+
 # Valid actions extracted from routing key
 VALID_ACTIONS = {"upsert", "delete", "compliance", "import"}
 
@@ -158,6 +219,21 @@ class PatientIngestHandler:
         source_instance = body.get("source_instance", "unknown")
         message_id = body.get("message_id", "unknown")
         payload = body.get("payload", {})
+
+        # Check instance filter before processing
+        should_process, filter_reason = await self._execute(
+            check_instance_filter, payload, source_instance
+        )
+        if not should_process:
+            logger.info(
+                f"[{message_id}] Skipping patient: {filter_reason}"
+            )
+            return {
+                "status": "skipped",
+                "reason": filter_reason,
+                "message_id": message_id,
+                "source_instance": source_instance,
+            }
 
         logger.info(
             f"[{message_id}] Processing patient.{action} from {source_instance}"

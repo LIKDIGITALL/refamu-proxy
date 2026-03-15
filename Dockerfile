@@ -15,7 +15,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 RUN useradd --create-home appuser
 
 # Copy application (owned by appuser)
-COPY --chown=appuser:appuser app.py config.py extensions.py models.py auth.py decorators.py db_api.py admin_api.py api_docs.py consumer.py import_sejours.py import_prescripteurs.py backup_restore.py import_service.py ./
+COPY --chown=appuser:appuser app.py config.py extensions.py models.py auth.py decorators.py db_api.py admin_api.py api_docs.py consumer.py bridge_publisher.py import_sejours.py import_prescripteurs.py import_icd.py backup_restore.py import_service.py ./
 COPY --chown=appuser:appuser tns/ ./tns/
 COPY --chown=appuser:appuser migrations/ ./migrations/
 COPY --chown=appuser:appuser data/ ./data/

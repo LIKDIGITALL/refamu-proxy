@@ -11,7 +11,7 @@ from datetime import datetime
 
 from extensions import db
 from decorators import jwt_or_api_key_required, apply_publish_filter
-from models import ActeMedical, ProduitPharmaceutique, Tarif, ConsumerState, SearchLog, SejourHospitalier, Prestataire, Prescripteur, TypePrestataire, Patient
+from models import ActeMedical, ProduitPharmaceutique, Tarif, ConsumerState, SearchLog, SejourHospitalier, Prestataire, Prescripteur, TypePrestataire, Patient, Disease, AldRef
 
 db_bp = Blueprint("db_api", __name__, url_prefix="/api/v2/db")
 
@@ -122,6 +122,8 @@ def stats():
     prestataires_count = apply_publish_filter(Prestataire.query, Prestataire).count()
     prescripteurs_count = apply_publish_filter(Prescripteur.query, Prescripteur).count()
     patients_count = apply_publish_filter(Patient.query, Patient).count()
+    diseases_count = apply_publish_filter(Disease.query, Disease).count()
+    ald_count = apply_publish_filter(AldRef.query, AldRef).count()
     tarifs_count = Tarif.query.filter_by(date_fin=None).count()
     tarifs_history = Tarif.query.count()
     searches_count = SearchLog.query.count()
@@ -150,6 +152,8 @@ def stats():
         "prestataires_count": prestataires_count,
         "prescripteurs_count": prescripteurs_count,
         "patients_count": patients_count,
+        "diseases_count": diseases_count,
+        "ald_count": ald_count,
         "tarifs_active": tarifs_count,
         "tarifs_total": tarifs_history,
         "searches_count": searches_count,
@@ -924,17 +928,31 @@ def db_search():
         Patient.insurance_number.ilike(f"%{q}%"),
     )).limit(limit).all()
 
+    diseases = apply_publish_filter(Disease.query, Disease).filter(or_(
+        Disease.code.ilike(f"%{q}%"),
+        Disease.name.ilike(f"%{q}%"),
+    )).limit(limit).all()
+
+    alds = apply_publish_filter(AldRef.query, AldRef).filter(or_(
+        AldRef.code.ilike(f"%{q}%"),
+        AldRef.name.ilike(f"%{q}%"),
+    )).limit(limit).all()
+
     return _resp(data={
         "actes": [_acte_to_dict(a) for a in actes],
         "produits": [_produit_to_dict(p) for p in produits],
         "prestataires": [_prestataire_to_dict(p) for p in prestataires],
         "prescripteurs": [_prescripteur_to_dict(p) for p in prescripteurs],
         "patients": [_patient_to_dict(p) for p in patients],
+        "diseases": [_disease_to_dict(d) for d in diseases],
+        "ald": [_ald_to_dict(a) for a in alds],
         "actes_count": len(actes),
         "produits_count": len(produits),
         "prestataires_count": len(prestataires),
         "prescripteurs_count": len(prescripteurs),
         "patients_count": len(patients),
+        "diseases_count": len(diseases),
+        "ald_count": len(alds),
     })
 
 
@@ -1189,3 +1207,164 @@ def get_patient(amu_number):
     if not patient:
         return _resp(error="Patient non trouve", code=404)
     return _resp(data=_patient_to_dict(patient))
+
+
+# ---------------------------------------------------------------------------
+# Diseases (Pathologies)
+# ---------------------------------------------------------------------------
+
+def _disease_to_dict(d):
+    return {
+        "id": d.id, "code": d.code, "name": d.name,
+        "description": d.description, "icd_version": d.icd_version,
+        "icd_year": d.icd_year, "symptoms": d.symptoms,
+        "treatment": d.treatment, "prevention": d.prevention,
+        "complications": d.complications, "active": d.active,
+        "is_longterm": d.is_longterm, "extra_info": d.extra_info,
+        "first_seen_at": d.first_seen_at.isoformat() if d.first_seen_at else None,
+        "last_seen_at": d.last_seen_at.isoformat() if d.last_seen_at else None,
+    }
+
+
+@db_bp.route("/diseases", methods=["GET"])
+@jwt_or_api_key_required
+def list_diseases():
+    page = max(1, int(request.args.get("page", 1)))
+    page_size = min(100, max(1, int(request.args.get("page_size", 20))))
+    search = request.args.get("search", "").strip()
+    is_longterm = request.args.get("is_longterm", "").strip()
+    active_filter = request.args.get("active", "").strip()
+    icd_version = request.args.get("icd_version", "").strip()
+
+    q = apply_publish_filter(Disease.query, Disease)
+
+    if search:
+        q = q.filter(or_(
+            Disease.code.ilike(f"%{search}%"),
+            Disease.name.ilike(f"%{search}%"),
+            Disease.description.ilike(f"%{search}%"),
+        ))
+    if is_longterm:
+        q = q.filter(Disease.is_longterm == (is_longterm.lower() in ("true", "1", "oui")))
+    if active_filter:
+        q = q.filter(Disease.active == (active_filter.lower() in ("true", "1", "oui")))
+    if icd_version:
+        q = q.filter(Disease.icd_version == icd_version)
+    else:
+        # Use default ICD version if not specified
+        from models import Config, DEFAULT_ICD_VERSION_KEY
+        default_version = Config.get(DEFAULT_ICD_VERSION_KEY, "icd10")
+        q = q.filter(Disease.icd_version == default_version)
+
+    q = q.order_by(Disease.code)
+    total = q.count()
+    items = q.offset((page - 1) * page_size).limit(page_size).all()
+
+    return _resp(data={
+        "items": [_disease_to_dict(d) for d in items],
+        "total": total, "page": page, "page_size": page_size,
+        "total_pages": (total + page_size - 1) // page_size,
+    })
+
+
+@db_bp.route("/diseases/export", methods=["GET"])
+@jwt_or_api_key_required
+def export_diseases():
+    page = max(1, int(request.args.get("page", 1)))
+    page_size = min(5000, max(1, int(request.args.get("page_size", 1000))))
+    q = apply_publish_filter(Disease.query, Disease).order_by(Disease.code)
+    total = q.count()
+    items = q.offset((page - 1) * page_size).limit(page_size).all()
+    return _resp(data={
+        "items": [_disease_to_dict(d) for d in items],
+        "total": total, "page": page, "page_size": page_size,
+        "total_pages": (total + page_size - 1) // page_size,
+    })
+
+
+@db_bp.route("/diseases/<string:code>", methods=["GET"])
+@jwt_or_api_key_required
+def get_disease(code):
+    q = apply_publish_filter(Disease.query, Disease)
+    disease = q.filter_by(code=code.strip()).first()
+    if not disease:
+        return _resp(error="Pathologie non trouvée", code=404)
+    # Include linked ALDs
+    alds = AldRef.query.filter_by(disease_code=disease.code).all()
+    data = _disease_to_dict(disease)
+    data["alds"] = [_ald_to_dict(a) for a in alds]
+    return _resp(data=data)
+
+
+# ---------------------------------------------------------------------------
+# ALD (Affections de Longue Durée)
+# ---------------------------------------------------------------------------
+
+def _ald_to_dict(a):
+    return {
+        "id": a.id, "code": a.code, "name": a.name,
+        "active": a.active, "is_longterm": a.is_longterm,
+        "disease_code": a.disease_code, "extra_info": a.extra_info,
+        "first_seen_at": a.first_seen_at.isoformat() if a.first_seen_at else None,
+        "last_seen_at": a.last_seen_at.isoformat() if a.last_seen_at else None,
+    }
+
+
+@db_bp.route("/ald", methods=["GET"])
+@jwt_or_api_key_required
+def list_ald():
+    page = max(1, int(request.args.get("page", 1)))
+    page_size = min(100, max(1, int(request.args.get("page_size", 20))))
+    search = request.args.get("search", "").strip()
+    active_filter = request.args.get("active", "").strip()
+    disease_code = request.args.get("disease_code", "").strip()
+
+    q = apply_publish_filter(AldRef.query, AldRef)
+
+    if search:
+        q = q.filter(or_(
+            AldRef.code.ilike(f"%{search}%"),
+            AldRef.name.ilike(f"%{search}%"),
+        ))
+    if active_filter:
+        q = q.filter(AldRef.active == (active_filter.lower() in ("true", "1", "oui")))
+    if disease_code:
+        q = q.filter(AldRef.disease_code == disease_code)
+
+    q = q.order_by(AldRef.code)
+    total = q.count()
+    items = q.offset((page - 1) * page_size).limit(page_size).all()
+
+    return _resp(data={
+        "items": [_ald_to_dict(a) for a in items],
+        "total": total, "page": page, "page_size": page_size,
+        "total_pages": (total + page_size - 1) // page_size,
+    })
+
+
+@db_bp.route("/ald/export", methods=["GET"])
+@jwt_or_api_key_required
+def export_ald():
+    page = max(1, int(request.args.get("page", 1)))
+    page_size = min(5000, max(1, int(request.args.get("page_size", 1000))))
+    q = apply_publish_filter(AldRef.query, AldRef).order_by(AldRef.code)
+    total = q.count()
+    items = q.offset((page - 1) * page_size).limit(page_size).all()
+    return _resp(data={
+        "items": [_ald_to_dict(a) for a in items],
+        "total": total, "page": page, "page_size": page_size,
+        "total_pages": (total + page_size - 1) // page_size,
+    })
+
+
+@db_bp.route("/ald/<string:code>", methods=["GET"])
+@jwt_or_api_key_required
+def get_ald(code):
+    q = apply_publish_filter(AldRef.query, AldRef)
+    ald = q.filter_by(code=code.strip()).first()
+    if not ald:
+        return _resp(error="ALD non trouvée", code=404)
+    data = _ald_to_dict(ald)
+    if ald.disease:
+        data["disease"] = _disease_to_dict(ald.disease)
+    return _resp(data=data)

@@ -728,17 +728,19 @@ export default function AdminDataDetailPage() {
                 Rejeter
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                setConfirmAction('delete');
-                setConfirmOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 bg-red-600 text-white text-sm font-semibold rounded-lg hover:bg-red-700 transition-colors"
-            >
-              <Trash2 className="w-4 h-4" />
-              Supprimer
-            </button>
+            {config.canDelete !== false && (
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmAction('delete');
+                  setConfirmOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-red-600 text-white text-sm font-semibold rounded-lg hover:bg-red-700 transition-colors"
+              >
+                <Trash2 className="w-4 h-4" />
+                Supprimer
+              </button>
+            )}
           </div>
         )}
       </div>

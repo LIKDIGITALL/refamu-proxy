@@ -7,11 +7,13 @@ import axios from 'axios';
 const adminApi = axios.create({
   baseURL: '',
   headers: { 'Content-Type': 'application/json' },
+  withCredentials: true,
 });
 
 const TOKEN_KEY = 'admin_access_token';
 const REFRESH_KEY = 'admin_refresh_token';
 const USER_KEY = 'admin_user';
+const CRED_KEY = 'admin_cred';
 
 function getToken() {
   if (typeof window === 'undefined') return null;
@@ -32,6 +34,7 @@ function clearTokens() {
   sessionStorage.removeItem(TOKEN_KEY);
   sessionStorage.removeItem(REFRESH_KEY);
   sessionStorage.removeItem(USER_KEY);
+  sessionStorage.removeItem(CRED_KEY);
 }
 
 // ---------------------------------------------------------------------------
@@ -40,8 +43,12 @@ function clearTokens() {
 
 adminApi.interceptors.request.use((config) => {
   const token = getToken();
+  console.log('[ADMIN-API] Token from getToken():', token ? token.substring(0, 20) + '...' : 'NONE');
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
+    console.log('[ADMIN-API] Added Authorization header');
+  } else {
+    console.log('[ADMIN-API] No token found!');
   }
   return config;
 });
@@ -51,6 +58,8 @@ adminApi.interceptors.response.use(
   async (error) => {
     if (error.response?.status === 401 && !error.config._retry) {
       error.config._retry = true;
+
+      // Try 1: refresh with existing refresh token
       const rt = getRefreshToken();
       if (rt) {
         try {
@@ -62,9 +71,27 @@ adminApi.interceptors.response.use(
           error.config.headers.Authorization = `Bearer ${newAccess}`;
           return adminApi(error.config);
         } catch {
-          // refresh failed
+          // refresh failed — try re-login
         }
       }
+
+      // Try 2: re-login with stored credentials
+      if (typeof window !== 'undefined') {
+        const cred = sessionStorage.getItem(CRED_KEY);
+        if (cred) {
+          try {
+            const { u, p } = JSON.parse(cred);
+            const res = await axios.post('/api/v1/auth/login', { username: u, password: p });
+            const { access_token, refresh_token } = res.data.data;
+            setTokens(access_token, refresh_token);
+            error.config.headers.Authorization = `Bearer ${access_token}`;
+            return adminApi(error.config);
+          } catch {
+            // re-login also failed
+          }
+        }
+      }
+
       clearTokens();
       if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/admin/login')) {
         window.location.href = '/admin/login';
@@ -89,6 +116,9 @@ export async function adminLogin(username: string, password: string): Promise<Ad
   const res = await axios.post('/api/v1/auth/login', { username, password });
   const { access_token, refresh_token, roles } = res.data.data;
   setTokens(access_token, refresh_token);
+
+  // Store credentials for transparent re-login on token expiry
+  sessionStorage.setItem(CRED_KEY, JSON.stringify({ u: username, p: password }));
 
   const user: AdminUser = {
     id: res.data.data.user_id ?? 0,
@@ -795,6 +825,76 @@ export async function adminImportCancel(importId: string): Promise<void> {
 export function getImportProgressUrl(importId: string): string {
   const token = getToken();
   return `/api/v2/admin/import/${importId}/progress?token=${encodeURIComponent(token || '')}`;
+}
+
+// ---------------------------------------------------------------------------
+// Message Log (MQ Monitoring)
+// ---------------------------------------------------------------------------
+
+export interface MessageLogItem {
+  id: number;
+  direction: 'sent' | 'received';
+  exchange: string;
+  routing_key: string | null;
+  entity_type: string | null;
+  action: string | null;
+  record_id: string | null;
+  source_instance: string | null;
+  destination: string | null;
+  status: 'success' | 'error';
+  error_message: string | null;
+  payload_summary: string | null;
+  message_id: string | null;
+  created_at: string;
+}
+
+export interface MessageLogStats {
+  total: number;
+  sent: number;
+  received: number;
+  errors: number;
+  by_entity: Record<string, { sent: number; received: number; total: number }>;
+  by_exchange: Record<string, { sent: number; received: number; total: number }>;
+  timeline: Array<{ hour: string; direction: string; count: number }>;
+}
+
+export async function adminGetMessageLog(params?: {
+  page?: number;
+  page_size?: number;
+  direction?: string;
+  entity_type?: string;
+  action?: string;
+  exchange?: string;
+  status?: string;
+  search?: string;
+  date_from?: string;
+  date_to?: string;
+}): Promise<{
+  items: MessageLogItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+}> {
+  const res = await adminApi.get<ApiResponse<{
+    items: MessageLogItem[];
+    total: number;
+    page: number;
+    page_size: number;
+    total_pages: number;
+  }>>('/api/v2/admin/message-log', { params });
+  return res.data.data;
+}
+
+export async function adminGetMessageLogStats(params?: {
+  date_from?: string;
+  date_to?: string;
+}): Promise<MessageLogStats> {
+  const res = await adminApi.get<ApiResponse<MessageLogStats>>(
+    '/api/v2/admin/message-log/stats',
+    { params }
+  );
+  return res.data.data;
 }
 
 export default adminApi;

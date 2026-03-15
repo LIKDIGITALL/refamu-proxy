@@ -90,3 +90,4 @@ class Config:
     # Consumer
     CONSUMER_INTERVAL_SECONDS = int(os.getenv("CONSUMER_INTERVAL_SECONDS", 300))
     CONSUMER_BATCH_SIZE = int(os.getenv("CONSUMER_BATCH_SIZE", 10))
+    ICD_SYNC_INTERVAL_HOURS = int(os.getenv("ICD_SYNC_INTERVAL_HOURS", 24))  # How often to sync ICD data

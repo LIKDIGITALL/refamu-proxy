@@ -14,6 +14,7 @@ import {
   Filter,
   Building2,
   UserCheck,
+  HeartPulse,
 } from 'lucide-react';
 import { ModeProvider, PrestaProvider, usePresta, useMode } from './context';
 import { getGlobalTypesPrestataire, getStats } from '@/lib/api';
@@ -30,6 +31,7 @@ const cnssNavItems = [
   { href: '/sejours', label: 'Séjours Hospitaliers', icon: BedDouble },
   { href: '/prestataires', label: 'Prestataires', icon: Building2 },
   { href: '/prescripteurs', label: 'Prescripteurs', icon: UserCheck },
+  { href: '/pathologies', label: 'Pathologies', icon: HeartPulse },
   { href: '/outils', label: 'Outils', icon: Wrench },
 ];
 

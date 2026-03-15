@@ -19,10 +19,12 @@ from werkzeug.security import generate_password_hash
 from extensions import db
 from decorators import jwt_or_api_key_required, role_required, generate_api_key
 from models import (
-    User, ApiKey, AuditLog,
+    User, ApiKey, AuditLog, MessageLog,
     ActeMedical, ProduitPharmaceutique, Tarif,
     SejourHospitalier, Prestataire, Prescripteur,
     TypePrestataire, Patient, Subscriber,
+    Disease, AldRef, RegimeConfig, InstanceFilter,
+    CardamuDBConfig,
 )
 from tns.models import (
     TnsCategory, TnsActe, TnsActeTarifPrestataire,
@@ -291,6 +293,37 @@ def _tns_groupe_to_dict(g_obj):
     }
 
 
+def _disease_to_dict(d):
+    return {
+        "id": d.id, "code": d.code, "name": d.name,
+        "description": d.description, "icd_version": d.icd_version,
+        "icd_year": d.icd_year, "symptoms": d.symptoms,
+        "treatment": d.treatment, "prevention": d.prevention,
+        "complications": d.complications, "active": d.active,
+        "is_longterm": d.is_longterm, "extra_info": d.extra_info,
+        "first_seen_at": _serialize_value(d.first_seen_at),
+        "last_seen_at": _serialize_value(d.last_seen_at),
+        "publish_status": d.publish_status,
+        "created_by_id": d.created_by_id, "updated_by_id": d.updated_by_id,
+        "published_by_id": d.published_by_id,
+        "published_at": _serialize_value(d.published_at),
+    }
+
+
+def _ald_to_dict(a):
+    return {
+        "id": a.id, "code": a.code, "name": a.name,
+        "active": a.active, "is_longterm": a.is_longterm,
+        "disease_code": a.disease_code, "extra_info": a.extra_info,
+        "first_seen_at": _serialize_value(a.first_seen_at),
+        "last_seen_at": _serialize_value(a.last_seen_at),
+        "publish_status": a.publish_status,
+        "created_by_id": a.created_by_id, "updated_by_id": a.updated_by_id,
+        "published_by_id": a.published_by_id,
+        "published_at": _serialize_value(a.published_at),
+    }
+
+
 def _patient_to_dict(p):
     return {
         "id": p.id, "amu_number": p.amu_number,
@@ -534,6 +567,65 @@ MODEL_REGISTRY = {
         ],
         "search_fields": ["amu_number", "first_name", "last_name", "insurance_number", "card_number"],
         "to_dict": _patient_to_dict,
+        "bridge_entity_type": "patient",
+        "bridge_serializer": lambda p: {
+            "external_id": str(p.get("id", "")),
+            "name": p.get("amu_number", ""),
+            "first_name": p.get("first_name", ""),
+            "last_name": p.get("last_name", ""),
+            "full_name": p.get("full_name", ""),
+            "birth_date": p.get("birth_date") or False,
+            "birth_place": p.get("birth_place", ""),
+            "sex": p.get("sex", ""),
+            "phone": p.get("phone", ""),
+            "email": p.get("email", ""),
+            "address": p.get("address", ""),
+            "citizenship": p.get("citizenship", ""),
+            "regime": p.get("regime", "cnss"),
+            "is_tns": p.get("is_tns", False),
+            "card_number": p.get("card_number", ""),
+            "card_type": p.get("card_type", ""),
+            "insurance_number": p.get("insurance_number", ""),
+            "employer_number": p.get("employer_number", ""),
+            "employer_name": p.get("employer_name", ""),
+            "member_type": p.get("member_type", "P"),
+            "active": p.get("active", True),
+        },
+    },
+    "diseases": {
+        "model": Disease,
+        "writable": [
+            "code", "name", "description", "icd_version", "icd_year",
+            "symptoms", "treatment", "prevention", "complications",
+            "active", "is_longterm", "extra_info",
+        ],
+        "search_fields": ["code", "name"],
+        "to_dict": _disease_to_dict,
+        "bridge_entity_type": "disease",
+        "bridge_serializer": lambda d: {
+            "external_id": str(d.get("id", "")),
+            "code": d.get("code", ""),
+            "name": d.get("name", ""),
+            "is_longterm": d.get("is_longterm", False),
+            "active": d.get("active", True),
+        },
+    },
+    "ald": {
+        "model": AldRef,
+        "writable": [
+            "code", "name", "active", "is_longterm", "disease_code",
+            "extra_info",
+        ],
+        "search_fields": ["code", "name"],
+        "to_dict": _ald_to_dict,
+        "bridge_entity_type": "ald",
+        "bridge_serializer": lambda a: {
+            "external_id": str(a.get("id", "")),
+            "code": a.get("code", ""),
+            "name": a.get("name", ""),
+            "is_longterm": a.get("is_longterm", True),
+            "active": a.get("active", True),
+        },
     },
 }
 
@@ -600,6 +692,40 @@ def _notify_subscribers(action, entity_type, record_id, record_data=None):
             )
     except Exception as e:
         _admin_logger.warning(f"Subscriber notification failed for {entity_type}.{action}: {e}")
+
+    # Also publish to bridge for entities that have bridge_entity_type configured
+    _publish_bridge_if_applicable(action, entity_type, record_id, record_data)
+
+
+def _publish_bridge_if_applicable(action, entity_type, record_id, record_data=None):
+    """Publish to siamu.bridge TOPIC exchange for bridged entity types."""
+    config = MODEL_REGISTRY.get(entity_type, {})
+    bridge_entity = config.get("bridge_entity_type")
+    if not bridge_entity:
+        return
+
+    # Only publish for create/update/publish actions (not reject/delete)
+    if action not in ("create", "update", "publish"):
+        return
+
+    try:
+        from bridge_publisher import publish_to_bridge
+        bridge_serializer = config.get("bridge_serializer")
+        if bridge_serializer and record_data:
+            # Use the serializer to build bridge-format record
+            record = bridge_serializer(record_data)
+        elif record_data:
+            # Fallback: pass record_data with external_id
+            record = {
+                "external_id": str(record_id),
+                **{k: v for k, v in record_data.items()
+                   if k in ("code", "name", "active", "is_longterm")},
+            }
+        else:
+            return
+        publish_to_bridge(bridge_entity, [record])
+    except Exception as e:
+        _admin_logger.warning(f"Bridge publish failed for {entity_type}: {e}")
 
 
 # ---------------------------------------------------------------------------
@@ -871,6 +997,9 @@ def audit_log():
     action = request.args.get("action", "").strip()
     user_id = request.args.get("user_id", "").strip()
 
+    date_from = request.args.get("date_from", "").strip()
+    date_to = request.args.get("date_to", "").strip()
+
     q = AuditLog.query
     if entity_type:
         q = q.filter(AuditLog.entity_type == entity_type)
@@ -878,6 +1007,10 @@ def audit_log():
         q = q.filter(AuditLog.action == action)
     if user_id:
         q = q.filter(AuditLog.user_id == int(user_id))
+    if date_from:
+        q = q.filter(AuditLog.created_at >= date_from)
+    if date_to:
+        q = q.filter(AuditLog.created_at <= date_to)
 
     q = q.order_by(AuditLog.created_at.desc())
     total = q.count()
@@ -898,6 +1031,161 @@ def audit_log():
         "page": page,
         "page_size": page_size,
         "total_pages": max(1, (total + page_size - 1) // page_size),
+    })
+
+
+# ---------------------------------------------------------------------------
+# Message log (MQ monitoring)
+# ---------------------------------------------------------------------------
+
+@admin_bp.route("/message-log", methods=["GET"])
+@jwt_or_api_key_required
+@role_required("admin", "manager")
+def message_log():
+    """List MQ message logs with filters."""
+    page = max(1, int(request.args.get("page", 1)))
+    page_size = min(100, max(1, int(request.args.get("page_size", 50))))
+    direction = request.args.get("direction", "").strip()
+    entity_type = request.args.get("entity_type", "").strip()
+    action = request.args.get("action", "").strip()
+    exchange = request.args.get("exchange", "").strip()
+    status = request.args.get("status", "").strip()
+    search = request.args.get("search", "").strip()
+    date_from = request.args.get("date_from", "").strip()
+    date_to = request.args.get("date_to", "").strip()
+
+    q = MessageLog.query
+    if direction:
+        q = q.filter(MessageLog.direction == direction)
+    if entity_type:
+        q = q.filter(MessageLog.entity_type == entity_type)
+    if action:
+        q = q.filter(MessageLog.action == action)
+    if exchange:
+        q = q.filter(MessageLog.exchange.ilike(f"%{exchange}%"))
+    if status:
+        q = q.filter(MessageLog.status == status)
+    if search:
+        q = q.filter(or_(
+            MessageLog.record_id.ilike(f"%{search}%"),
+            MessageLog.payload_summary.ilike(f"%{search}%"),
+            MessageLog.source_instance.ilike(f"%{search}%"),
+            MessageLog.message_id.ilike(f"%{search}%"),
+        ))
+    if date_from:
+        q = q.filter(MessageLog.created_at >= date_from)
+    if date_to:
+        q = q.filter(MessageLog.created_at <= date_to)
+
+    q = q.order_by(MessageLog.created_at.desc())
+    total = q.count()
+    items = q.offset((page - 1) * page_size).limit(page_size).all()
+
+    return _resp(data={
+        "items": [{
+            "id": m.id,
+            "direction": m.direction,
+            "exchange": m.exchange,
+            "routing_key": m.routing_key,
+            "entity_type": m.entity_type,
+            "action": m.action,
+            "record_id": m.record_id,
+            "source_instance": m.source_instance,
+            "destination": m.destination,
+            "status": m.status,
+            "error_message": m.error_message,
+            "payload_summary": m.payload_summary,
+            "message_id": m.message_id,
+            "created_at": m.created_at.isoformat() if m.created_at else None,
+        } for m in items],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": max(1, (total + page_size - 1) // page_size),
+    })
+
+
+@admin_bp.route("/message-log/stats", methods=["GET"])
+@jwt_or_api_key_required
+@role_required("admin", "manager")
+def message_log_stats():
+    """Get message log statistics for the monitoring dashboard."""
+    date_from = request.args.get("date_from", "").strip()
+    date_to = request.args.get("date_to", "").strip()
+
+    q = db.session.query(MessageLog)
+    if date_from:
+        q = q.filter(MessageLog.created_at >= date_from)
+    if date_to:
+        q = q.filter(MessageLog.created_at <= date_to)
+
+    total = q.count()
+    sent = q.filter(MessageLog.direction == "sent").count()
+    received = q.filter(MessageLog.direction == "received").count()
+    errors = q.filter(MessageLog.status == "error").count()
+
+    # Per entity type breakdown
+    entity_stats = db.session.query(
+        MessageLog.entity_type,
+        MessageLog.direction,
+        func.count(MessageLog.id),
+    ).group_by(MessageLog.entity_type, MessageLog.direction)
+    if date_from:
+        entity_stats = entity_stats.filter(MessageLog.created_at >= date_from)
+    if date_to:
+        entity_stats = entity_stats.filter(MessageLog.created_at <= date_to)
+
+    by_entity = {}
+    for entity, direction, count in entity_stats.all():
+        if entity not in by_entity:
+            by_entity[entity] = {"sent": 0, "received": 0, "total": 0}
+        by_entity[entity][direction] = count
+        by_entity[entity]["total"] += count
+
+    # Per exchange breakdown
+    exchange_stats = db.session.query(
+        MessageLog.exchange,
+        MessageLog.direction,
+        func.count(MessageLog.id),
+    ).group_by(MessageLog.exchange, MessageLog.direction)
+    if date_from:
+        exchange_stats = exchange_stats.filter(MessageLog.created_at >= date_from)
+    if date_to:
+        exchange_stats = exchange_stats.filter(MessageLog.created_at <= date_to)
+
+    by_exchange = {}
+    for exch, direction, count in exchange_stats.all():
+        if exch not in by_exchange:
+            by_exchange[exch] = {"sent": 0, "received": 0, "total": 0}
+        by_exchange[exch][direction] = count
+        by_exchange[exch]["total"] += count
+
+    # Recent activity (last 24h, hourly)
+    from sqlalchemy import extract
+    hourly = db.session.query(
+        func.date_trunc('hour', MessageLog.created_at).label('hour'),
+        MessageLog.direction,
+        func.count(MessageLog.id),
+    ).filter(
+        MessageLog.created_at >= datetime.utcnow() - timedelta(hours=24),
+    ).group_by('hour', MessageLog.direction).order_by('hour').all()
+
+    timeline = []
+    for hour, direction, count in hourly:
+        timeline.append({
+            "hour": hour.isoformat() if hour else None,
+            "direction": direction,
+            "count": count,
+        })
+
+    return _resp(data={
+        "total": total,
+        "sent": sent,
+        "received": received,
+        "errors": errors,
+        "by_entity": by_entity,
+        "by_exchange": by_exchange,
+        "timeline": timeline,
     })
 
 
@@ -1299,6 +1587,310 @@ def import_prescripteurs_endpoint():
         return _resp(error=str(e), code=500)
 
 
+@admin_bp.route("/update/import-icd", methods=["POST"])
+@jwt_or_api_key_required
+@role_required("admin")
+def import_icd_endpoint():
+    """
+    Import diseases from ICD-10 and ICD-11 reference data.
+
+    Body (JSON):
+    {
+        "icd_version": "icd10" | "icd11" | "both",  // default: both
+        "dry_run": true | false  // default: false
+    }
+    """
+    data = request.get_json(silent=True) or {}
+    icd_version = data.get("icd_version", "both")
+    dry_run = data.get("dry_run", False)
+
+    # Validate icd_version
+    valid_versions = ["icd10", "icd11", "both"]
+    if icd_version not in valid_versions:
+        return _resp(error=f"Invalid icd_version. Must be one of: {valid_versions}", code=400)
+
+    try:
+        from import_icd import run_import
+
+        result = run_import(icd_version=icd_version, dry_run=dry_run)
+
+        if dry_run:
+            return _resp(data=result, message="Dry run completed - no changes made")
+
+        # Log the import
+        _log_audit("update", "diseases", 0, result)
+
+        # Build summary message
+        if icd_version == "both":
+            msg = f"ICD-10: {result.get('icd10', {}).get('imported', 0)} imported, {result.get('icd10', {}).get('updated', 0)} updated | ICD-11: {result.get('icd11', {}).get('imported', 0)} imported, {result.get('icd11', {}).get('updated', 0)} updated"
+        elif icd_version == "icd10":
+            msg = f"{result.get('imported', 0)} imported, {result.get('updated', 0)} updated"
+        else:
+            msg = f"{result.get('imported', 0)} imported, {result.get('updated', 0)} updated"
+
+        return _resp(data=result, message=msg)
+
+    except Exception as e:
+        logger.exception("ICD import failed")
+        return _resp(error=str(e), code=500)
+
+
+@admin_bp.route("/diseases/icd-default", methods=["GET"])
+@jwt_or_api_key_required
+@role_required("admin", "manager", "user")
+def get_default_icd_version():
+    """Get the default ICD version used for disease queries."""
+    from models import Config, DEFAULT_ICD_VERSION_KEY
+    default_version = Config.get(DEFAULT_ICD_VERSION_KEY, "icd10")
+    return _resp(data={"default_icd_version": default_version})
+
+
+@admin_bp.route("/diseases/icd-default", methods=["PUT"])
+@jwt_or_api_key_required
+@role_required("admin")
+def set_default_icd_version():
+    """
+    Set the default ICD version for disease queries.
+
+    Body (JSON):
+    {
+        "icd_version": "icd10" | "icd11"
+    }
+    """
+    from models import Config, DEFAULT_ICD_VERSION_KEY
+
+    data = request.get_json(silent=True) or {}
+    icd_version = data.get("icd_version", "icd10")
+
+    if icd_version not in ["icd10", "icd11"]:
+        return _resp(error="Invalid icd_version. Must be 'icd10' or 'icd11'", code=400)
+
+    Config.set(DEFAULT_ICD_VERSION_KEY, icd_version, "string", "Default ICD version for disease queries")
+    _log_audit("update", "config", 0, {"default_icd_version": icd_version})
+    return _resp(data={"default_icd_version": icd_version}, message=f"Default ICD version set to {icd_version}")
+
+
+# ---------------------------------------------------------------------------
+# Regime Configuration Management
+# ---------------------------------------------------------------------------
+
+@admin_bp.route("/regimes", methods=["GET"])
+@jwt_or_api_key_required
+@role_required("admin", "manager")
+def list_regimes():
+    """List all regime configurations."""
+    regimes = RegimeConfig.query.order_by(RegimeConfig.priority, RegimeConfig.name).all()
+    return _resp(data=[r.to_dict() for r in regimes])
+
+
+@admin_bp.route("/regimes", methods=["POST"])
+@jwt_or_api_key_required
+@role_required("admin")
+def create_regime():
+    """Create a new regime configuration.
+
+    Body (JSON):
+    {
+        "code": "inam",  // required, unique
+        "name": "INAM",  // required
+        "description": "Institut National d'Assurance Maladie",
+        "cardamu_source": "CARDAMU-INAM",  // optional
+        "priority": 10
+    }
+    """
+    data = request.get_json(silent=True) or {}
+
+    code = data.get("code", "").strip().lower()
+    name = data.get("name", "").strip()
+
+    if not code or not name:
+        return _resp(error="code and name are required", code=400)
+
+    existing = RegimeConfig.query.filter_by(code=code).first()
+    if existing:
+        return _resp(error=f"Regime with code '{code}' already exists", code=400)
+
+    regime = RegimeConfig(
+        code=code,
+        name=name,
+        description=data.get("description", ""),
+        cardamu_source=data.get("cardamu_source", ""),
+        priority=data.get("priority", 0),
+        is_active=True,
+    )
+    db.session.add(regime)
+    db.session.commit()
+
+    _log_audit("create", "regime", regime.id, regime.to_dict())
+    return _resp(data=regime.to_dict(), message=f"Regime '{name}' created")
+
+
+@admin_bp.route("/regimes/<code>", methods=["PUT"])
+@jwt_or_api_key_required
+@role_required("admin")
+def update_regime(code):
+    """Update a regime configuration."""
+    regime = RegimeConfig.query.filter_by(code=code).first()
+    if not regime:
+        return _resp(error=f"Regime '{code}' not found", code=404)
+
+    data = request.get_json(silent=True) or {}
+
+    if "name" in data:
+        regime.name = data["name"]
+    if "description" in data:
+        regime.description = data["description"]
+    if "cardamu_source" in data:
+        regime.cardamu_source = data["cardamu_source"]
+    if "priority" in data:
+        regime.priority = data["priority"]
+    if "is_active" in data:
+        regime.is_active = data["is_active"]
+
+    db.session.commit()
+    _log_audit("update", "regime", regime.id, regime.to_dict())
+    return _resp(data=regime.to_dict(), message=f"Regime '{code}' updated")
+
+
+@admin_bp.route("/regimes/<code>", methods=["DELETE"])
+@jwt_or_api_key_required
+@role_required("admin")
+def delete_regime(code):
+    """Delete a regime configuration."""
+    regime = RegimeConfig.query.filter_by(code=code).first()
+    if not regime:
+        return _resp(error=f"Regime '{code}' not found", code=404)
+
+    db.session.delete(regime)
+    db.session.commit()
+    _log_audit("delete", "regime", 0, {"code": code})
+    return _resp(message=f"Regime '{code}' deleted")
+
+
+# ---------------------------------------------------------------------------
+# Instance Filter Management
+# ---------------------------------------------------------------------------
+
+@admin_bp.route("/instances", methods=["GET"])
+@jwt_or_api_key_required
+@role_required("admin", "manager")
+def list_instances():
+    """List all instance filter configurations."""
+    instances = InstanceFilter.query.order_by(InstanceFilter.instance_name).all()
+    return _resp(data=[i.to_dict() for i in instances])
+
+
+@admin_bp.route("/instances", methods=["POST"])
+@jwt_or_api_key_required
+@role_required("admin")
+def create_instance():
+    """Create a new instance filter configuration.
+
+    Body (JSON):
+    {
+        "instance_code": "SIAMU-01",  // required, unique
+        "instance_name": "SIAMU Principal",  // required
+        "allowed_sources": ["CARDAMU-TNS", "CARDAMU-CNSS", "CARDAMU-INAM"]  // optional
+    }
+
+    Note: L'instance reçoit tous les régimes. Le régime est inclus
+    dans les données patient pour Odoo.
+    """
+    data = request.get_json(silent=True) or {}
+
+    instance_code = data.get("instance_code", "").strip()
+    instance_name = data.get("instance_name", "").strip()
+
+    if not instance_code or not instance_name:
+        return _resp(error="instance_code and instance_name are required", code=400)
+
+    existing = InstanceFilter.query.filter_by(instance_code=instance_code).first()
+    if existing:
+        return _resp(error=f"Instance '{instance_code}' already exists", code=400)
+
+    instance = InstanceFilter(
+        instance_code=instance_code,
+        instance_name=instance_name,
+        allowed_sources=data.get("allowed_sources", []),
+        is_active=True,
+    )
+    db.session.add(instance)
+    db.session.commit()
+
+    _log_audit("create", "instance_filter", instance.id, instance.to_dict())
+    return _resp(data=instance.to_dict(), message=f"Instance '{instance_name}' created")
+
+
+@admin_bp.route("/instances/<instance_code>", methods=["PUT"])
+@jwt_or_api_key_required
+@role_required("admin")
+def update_instance(instance_code):
+    """Update an instance filter configuration."""
+    instance = InstanceFilter.query.filter_by(instance_code=instance_code).first()
+    if not instance:
+        return _resp(error=f"Instance '{instance_code}' not found", code=404)
+
+    data = request.get_json(silent=True) or {}
+
+    if "instance_name" in data:
+        instance.instance_name = data["instance_name"]
+    if "allowed_sources" in data:
+        instance.allowed_sources = data["allowed_sources"]
+    if "is_active" in data:
+        instance.is_active = data["is_active"]
+
+    db.session.commit()
+    _log_audit("update", "instance_filter", instance.id, instance.to_dict())
+    return _resp(data=instance.to_dict(), message=f"Instance '{instance_code}' updated")
+
+
+@admin_bp.route("/instances/<instance_code>", methods=["DELETE"])
+@jwt_or_api_key_required
+@role_required("admin")
+def delete_instance(instance_code):
+    """Delete an instance filter configuration."""
+    instance = InstanceFilter.query.filter_by(instance_code=instance_code).first()
+    if not instance:
+        return _resp(error=f"Instance '{instance_code}' not found", code=404)
+
+    db.session.delete(instance)
+    db.session.commit()
+    _log_audit("delete", "instance_filter", 0, {"instance_code": instance_code})
+    return _resp(message=f"Instance '{instance_code}' deleted")
+
+
+@admin_bp.route("/instances/<instance_code>/filter-test", methods=["POST"])
+@jwt_or_api_key_required
+@role_required("admin", "manager")
+def test_instance_filter(instance_code):
+    """Test if a patient matches an instance filter.
+
+    Note: Le régime n'est pas un critère de filtrage - une instance
+    reçoit tous les régimes. Seule la source CARDAMU peut être filtrée.
+
+    Body (JSON):
+    {
+        "patient": {
+            "source_instance": "CARDAMU-TNS"
+        }
+    }
+    """
+    instance = InstanceFilter.query.filter_by(instance_code=instance_code).first()
+    if not instance:
+        return _resp(error=f"Instance '{instance_code}' not found", code=404)
+
+    data = request.get_json(silent=True) or {}
+    patient = data.get("patient", {})
+
+    can_receive = instance.can_receive_patient(patient)
+    return _resp(data={
+        "instance_code": instance_code,
+        "patient": patient,
+        "can_receive": can_receive,
+        "note": "Le régime n'est pas filtré - toutes les sources configurées sont reçues"
+    })
+
+
 # ---------------------------------------------------------------------------
 # Types Prestataire management
 # ---------------------------------------------------------------------------
@@ -1473,6 +2065,29 @@ def import_patients():
             created += 1
 
     db.session.commit()
+
+    # Auto-publish patients to bridge subscribers
+    try:
+        from bridge_publisher import publish_patients_bulk
+
+        # Publish newly created patients
+        if created > 0:
+            new_patients = Patient.query.filter(
+                Patient.amu_number.in_([p.get("amu_number") for p in patients_data if p.get("amu_number")])
+            ).all()
+            if new_patients:
+                publish_patients_bulk(new_patients)
+
+        # Publish updated patients
+        if updated > 0:
+            updated_patients = Patient.query.filter(
+                Patient.amu_number.in_([p.get("amu_number") for p in patients_data if p.get("amu_number")])
+            ).all()
+            if updated_patients:
+                publish_patients_bulk(updated_patients)
+    except Exception as e:
+        logger.warning(f"Auto-publish patients to bridge failed: {e}")
+
     _log_audit("import", "patients", 0, {"created": created, "updated": updated, "errors": len(errors)})
 
     return _resp(data={
@@ -1951,3 +2566,191 @@ def import_cancel(import_id):
         job["cancel_requested"] = True
 
     return _resp(message="Annulation demandée")
+
+
+# ---------------------------------------------------------------------------
+# CARDAMU Database Configuration
+# ---------------------------------------------------------------------------
+
+@admin_bp.route("/cardamu-db-configs", methods=["GET"])
+@jwt_or_api_key_required
+@role_required("admin", "manager")
+def cardamu_db_configs_list():
+    """List all CARDAMU database configurations."""
+    configs = CardamuDBConfig.query.order_by(CardamuDBConfig.regime).all()
+    data = [{
+        "id": c.id,
+        "regime": c.regime,
+        "regime_name": c.regime_name,
+        "db_host": c.db_host,
+        "db_port": c.db_port,
+        "db_name": c.db_name,
+        "db_user": c.db_user,
+        "is_active": c.is_active,
+        "last_sync": c.last_sync.isoformat() if c.last_sync else None,
+        "sync_status": c.sync_status,
+        "last_error": c.last_error,
+        "created_at": c.created_at.isoformat() if c.created_at else None,
+        "updated_at": c.updated_at.isoformat() if c.updated_at else None,
+    } for c in configs]
+    return _resp(data=data)
+
+
+@admin_bp.route("/cardamu-db-configs", methods=["POST"])
+@jwt_or_api_key_required
+@role_required("admin")
+def cardamu_db_config_create():
+    """Create a new CARDAMU database configuration."""
+    data = request.get_json()
+
+    if not data.get("regime") or not data.get("regime_name"):
+        return _resp(error="regime and regime_name are required", code=400)
+    if not data.get("db_host") or not data.get("db_name") or not data.get("db_user"):
+        return _resp(error="db_host, db_name, and db_user are required", code=400)
+
+    existing = CardamuDBConfig.query.filter_by(regime=data["regime"]).first()
+    if existing:
+        return _resp(error=f"Configuration for regime {data['regime']} already exists", code=400)
+
+    config = CardamuDBConfig(
+        regime=data["regime"],
+        regime_name=data["regime_name"],
+        db_host=data["db_host"],
+        db_port=data.get("db_port", 5432),
+        db_name=data["db_name"],
+        db_user=data["db_user"],
+        db_password=data.get("db_password", ""),
+        is_active=data.get("is_active", True),
+    )
+    db.session.add(config)
+    db.session.commit()
+
+    return _resp(data={"id": config.id, "regime": config.regime}, message="Configuration created")
+
+
+@admin_bp.route("/cardamu-db-configs/<int:config_id>", methods=["PUT"])
+@jwt_or_api_key_required
+@role_required("admin")
+def cardamu_db_config_update(config_id):
+    """Update a CARDAMU database configuration."""
+    config = CardamuDBConfig.query.get(config_id)
+    if not config:
+        return _resp(error="Configuration not found", code=404)
+
+    data = request.get_json()
+
+    if "regime_name" in data:
+        config.regime_name = data["regime_name"]
+    if "db_host" in data:
+        config.db_host = data["db_host"]
+    if "db_port" in data:
+        config.db_port = data["db_port"]
+    if "db_name" in data:
+        config.db_name = data["db_name"]
+    if "db_user" in data:
+        config.db_user = data["db_user"]
+    if "db_password" in data:
+        config.db_password = data["db_password"]
+    if "is_active" in data:
+        config.is_active = data["is_active"]
+
+    db.session.commit()
+    return _resp(message="Configuration updated")
+
+
+@admin_bp.route("/cardamu-db-configs/<int:config_id>", methods=["DELETE"])
+@jwt_or_api_key_required
+@role_required("admin")
+def cardamu_db_config_delete(config_id):
+    """Delete a CARDAMU database configuration."""
+    config = CardamuDBConfig.query.get(config_id)
+    if not config:
+        return _resp(error="Configuration not found", code=404)
+
+    db.session.delete(config)
+    db.session.commit()
+    return _resp(message="Configuration deleted")
+
+
+@admin_bp.route("/cardamu-db-configs/<int:config_id>/test", methods=["POST"])
+@jwt_or_api_key_required
+@role_required("admin", "manager")
+def cardamu_db_config_test(config_id):
+    """Test connection to a CARDAMU database."""
+    config = CardamuDBConfig.query.get(config_id)
+    if not config:
+        return _resp(error="Configuration not found", code=404)
+
+    try:
+        conn = config.get_connection()
+        conn.close()
+        return _resp(message="Connection successful")
+    except Exception as e:
+        return _resp(error=f"Connection failed: {str(e)}", code=500)
+
+
+# ---------------------------------------------------------------------------
+# Patient Sync from CARDAMU
+# ---------------------------------------------------------------------------
+
+@admin_bp.route("/patients/sync/cardamu/initial", methods=["POST"])
+@jwt_or_api_key_required
+@role_required("admin", "manager")
+def patients_sync_initial():
+    """Initial sync - fetch all patients from CARDAMU databases."""
+    from patient_sync import sync_initial
+
+    dry_run = request.get_json().get("dry_run", False) if request.get_json() else False
+
+    try:
+        result = sync_initial(db.session, dry_run=dry_run)
+        return _resp(data=result, message=f"Sync complete: {result.get('total_imported', 0)} imported")
+    except Exception as e:
+        return _resp(error=str(e), code=500)
+
+
+@admin_bp.route("/patients/sync/cardamu/delta", methods=["POST"])
+@jwt_or_api_key_required
+@role_required("admin", "manager")
+def patients_sync_delta():
+    """Delta sync - fetch patients modified in the last N days."""
+    from patient_sync import sync_by_date_range
+
+    data = request.get_json() or {}
+    days = data.get("days", 7)
+    dry_run = data.get("dry_run", False)
+
+    try:
+        result = sync_by_date_range(db.session, days=days, dry_run=dry_run)
+        return _resp(data=result, message=f"Sync complete: {result.get('total_imported', 0)} imported")
+    except Exception as e:
+        return _resp(error=str(e), code=500)
+
+
+@admin_bp.route("/patients/sync/cardamu/<regime>", methods=["POST"])
+@jwt_or_api_key_required
+@role_required("admin", "manager")
+def patients_sync_by_regime(regime):
+    """Sync patients from a specific CARDAMU regime."""
+    from patient_sync import sync_patients_from_cardamu
+
+    config = CardamuDBConfig.query.filter_by(regime=regime, is_active=True).first()
+    if not config:
+        return _resp(error=f"No active configuration for regime: {regime}", code=404)
+
+    data = request.get_json() or {}
+    date_from = data.get("date_from")
+    date_to = data.get("date_to")
+    dry_run = data.get("dry_run", False)
+
+    # Parse dates
+    if date_from:
+        date_from = datetime.fromisoformat(date_from.replace("Z", "+00:00"))
+    if date_to:
+        date_to = datetime.fromisoformat(date_to.replace("Z", "+00:00"))
+
+    try:
+        result = sync_patients_from_cardamu(db.session, config, date_from, date_to, dry_run)
+        return _resp(data=result, message=f"Sync complete: {result.get('imported', 0)} imported")
+    except Exception as e:
+        return _resp(error=str(e), code=500)

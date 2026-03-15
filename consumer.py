@@ -26,7 +26,9 @@ from config import Config
 from extensions import db
 from models import (
     ActeMedical, ProduitPharmaceutique, Tarif, ConsumerState, Prestataire,
+    Disease,
 )
+from bridge_publisher import publish_diseases_bulk, publish_alds_bulk
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -271,6 +273,7 @@ def process_batch(fetcher: PrestaPlusFetcher, module: str, batch_size: int):
         return 0
 
     processed = 0
+    upserted_disease_codes = []
     for item in batch:
         item_id = item.get("detail_id") or item.get("code", "")
         if not item_id:
@@ -287,6 +290,11 @@ def process_batch(fetcher: PrestaPlusFetcher, module: str, batch_size: int):
                 upsert_acte(details)
             elif module == "medicaments":
                 upsert_medicament(details)
+            elif module == "pathologies":
+                upsert_pathologie(details, item)
+                code = details.get("id", "").strip()
+                if code:
+                    upserted_disease_codes.append(code)
 
             processed += 1
             state.total_processed += 1
@@ -295,6 +303,13 @@ def process_batch(fetcher: PrestaPlusFetcher, module: str, batch_size: int):
             logger.exception(f"[{module}] Error upserting {item_id}")
 
     db.session.commit()
+
+    # Publish upserted diseases to bridge
+    if upserted_disease_codes:
+        diseases = Disease.query.filter(Disease.code.in_(upserted_disease_codes)).all()
+        if diseases:
+            publish_diseases_bulk(diseases)
+
     advance_cursor(state, batch_size, total_in_prefix)
 
     logger.info(
@@ -302,6 +317,43 @@ def process_batch(fetcher: PrestaPlusFetcher, module: str, batch_size: int):
         f"(total: {state.total_processed}, cycle: {state.cycle_count})"
     )
     return processed
+
+
+def upsert_pathologie(details: dict, list_item: dict = None):
+    """Upsert a disease (pathologie) from PrestaPlus data.
+
+    The details page may have empty info for pathologies, so we fall back
+    to the list item data which contains libelle, chapitre, categorie.
+    """
+    code = details.get("id", "").strip()
+    if not code:
+        return
+
+    info = details.get("info", {})
+    li = list_item or {}
+
+    # Prefer detail info, fall back to list columns
+    libelle = info.get("libelle") or info.get("libellé") or li.get("libelle")
+    chapitre = info.get("chapitre") or li.get("chapitre", "")
+    categorie = info.get("categorie") or info.get("catégorie") or li.get("categorie", "")
+
+    # Merge list_item into extra_info for completeness
+    merged_info = {**li, **info} if li else info
+
+    disease = Disease.query.filter_by(code=code).first()
+    if disease:
+        disease.name = libelle or disease.name
+        disease.description = chapitre or disease.description
+        disease.extra_info = merged_info
+        disease.last_seen_at = datetime.utcnow()
+    else:
+        disease = Disease(
+            code=code,
+            name=libelle,
+            description=chapitre,
+            extra_info=merged_info,
+        )
+        db.session.add(disease)
 
 
 def upsert_prestataire(data: dict):
@@ -388,12 +440,118 @@ def process_prestataires():
     return processed
 
 
+def process_icd(icd_version: str = "both"):
+    """
+    Fetch and upsert diseases from ICD-10 and ICD-11 reference data.
+
+    This is typically run less frequently than other modules (e.g., weekly)
+    since ICD reference data doesn't change often.
+    """
+    from import_icd import import_icd10, import_icd11
+
+    logger.info(f"[icd] Fetching ICD data (version: {icd_version})...")
+
+    try:
+        if icd_version in ("both", "icd10"):
+            logger.info("[icd] Importing ICD-10...")
+            result_icd10 = import_icd10(db.session, dry_run=False)
+            imported_icd10 = result_icd10.get('imported', 0)
+            updated_icd10 = result_icd10.get('updated', 0)
+            logger.info(f"[icd] ICD-10 done: {imported_icd10} imported, {updated_icd10} updated")
+
+            # Publish to bridge if any diseases were imported/updated
+            if imported_icd10 > 0 or updated_icd10 > 0:
+                from models import Disease
+                diseases = Disease.query.filter_by(icd_version='icd10').limit(1000).all()
+                if diseases:
+                    disease_list = [{'code': d.code, 'name': d.name, 'description': d.description,
+                                   'icd_version': d.icd_version, 'icd_year': d.icd_year,
+                                   'active': d.active, 'is_longterm': d.is_longterm} for d in diseases]
+                    try:
+                        publish_diseases_bulk(disease_list)
+                        logger.info(f"[icd] Published {len(disease_list)} ICD-10 diseases to bridge")
+                    except Exception as e:
+                        logger.warning(f"[icd] Failed to publish ICD-10 diseases to bridge: {e}")
+
+        if icd_version in ("both", "icd11"):
+            logger.info("[icd] Importing ICD-11...")
+            result_icd11 = import_icd11(db.session, dry_run=False)
+            imported_icd11 = result_icd11.get('imported', 0)
+            updated_icd11 = result_icd11.get('updated', 0)
+            logger.info(f"[icd] ICD-11 done: {imported_icd11} imported, {updated_icd11} updated")
+
+            # Publish to bridge if any diseases were imported/updated
+            if imported_icd11 > 0 or updated_icd11 > 0:
+                from models import Disease
+                diseases = Disease.query.filter_by(icd_version='icd11').limit(1000).all()
+                if diseases:
+                    disease_list = [{'code': d.code, 'name': d.name, 'description': d.description,
+                                   'icd_version': d.icd_version, 'icd_year': d.icd_year,
+                                   'active': d.active, 'is_longterm': d.is_longterm} for d in diseases]
+                    try:
+                        publish_diseases_bulk(disease_list)
+                        logger.info(f"[icd] Published {len(disease_list)} ICD-11 diseases to bridge")
+                    except Exception as e:
+                        logger.warning(f"[icd] Failed to publish ICD-11 diseases to bridge: {e}")
+
+        return True
+    except Exception:
+        logger.exception("[icd] Error importing ICD data")
+        return False
+
+
+# Track last ICD sync to run less frequently
+_last_icd_sync = None
+
+# Track last ALD sync
+_last_ald_sync = None
+
+# Track last patient CARDAMU DB sync
+_last_patient_cardamu_sync = None
+
+
+def process_ald():
+    """
+    Fetch and upsert ALD (Affections Longue Durée) reference data.
+
+    ALDs are imported less frequently as they rarely change.
+    """
+    from import_ald import import_ald
+
+    logger.info("[ald] Fetching ALD reference data...")
+
+    try:
+        result = import_ald(db.session, dry_run=False)
+        imported = result.get('imported', 0)
+        updated = result.get('updated', 0)
+        logger.info(f"[ald] Import done: {imported} imported, {updated} updated")
+
+        # Publish to bridge if any ALDs were imported/updated
+        if imported > 0 or updated > 0:
+            from models import AldRef
+            alds = AldRef.query.limit(500).all()
+            if alds:
+                ald_list = [{'code': a.code, 'name': a.name, 'active': a.active,
+                           'is_longterm': a.is_longterm, 'disease_code': a.disease_code} for a in alds]
+                try:
+                    publish_alds_bulk(ald_list)
+                    logger.info(f"[ald] Published {len(ald_list)} ALDs to bridge")
+                except Exception as e:
+                    logger.warning(f"[ald] Failed to publish ALDs to bridge: {e}")
+
+        return True
+    except Exception:
+        logger.exception("[ald] Error importing ALD data")
+        return False
+
+
 def run_consumer():
     """Main consumer loop."""
+    global _last_icd_sync, _last_ald_sync
     app = create_app()
     interval = Config.CONSUMER_INTERVAL_SECONDS
     batch_size = Config.CONSUMER_BATCH_SIZE
-    modules = ["actes", "medicaments"]
+    modules = ["actes", "medicaments", "pathologies"]
 
     logger.info(f"Consumer starting: interval={interval}s, batch={batch_size}, modules={modules}")
 
@@ -411,6 +569,37 @@ def run_consumer():
                 process_prestataires()
             except Exception:
                 logger.exception("Unexpected error processing prestataires")
+
+            # ICD: run once per day (not every cycle)
+            global _last_icd_sync, _last_ald_sync
+            from datetime import datetime, timedelta
+            now = datetime.utcnow()
+            if _last_icd_sync is None or (now - _last_icd_sync) > timedelta(hours=Config.ICD_SYNC_INTERVAL_HOURS):
+                try:
+                    process_icd("both")
+                    _last_icd_sync = now
+                except Exception:
+                    logger.exception("Unexpected error processing ICD")
+
+            # ALD: run once per day (similar to ICD, rare changes)
+            if _last_ald_sync is None or (now - _last_ald_sync) > timedelta(hours=Config.ICD_SYNC_INTERVAL_HOURS):
+                try:
+                    process_ald()
+                    _last_ald_sync = now
+                except Exception:
+                    logger.exception("Unexpected error processing ALD")
+
+            # Patient sync from CARDAMU DB: run once per day
+            # Syncs patients via direct PostgreSQL connection
+            if _last_patient_cardamu_sync is None or (now - _last_patient_cardamu_sync) > timedelta(hours=Config.ICD_SYNC_INTERVAL_HOURS):
+                try:
+                    from patient_sync import sync_by_date_range
+                    # Sync patients modified in the last 7 days
+                    result = sync_by_date_range(db.session, days=7, dry_run=False)
+                    logger.info(f"[patient_cardamu_sync] Delta sync complete: {result.get('total_imported', 0)} imported, {result.get('total_updated', 0)} updated")
+                    _last_patient_cardamu_sync = now
+                except Exception:
+                    logger.exception("Unexpected error processing patient CARDAMU sync")
 
             logger.info(f"Sleeping {interval}s until next run...")
             time.sleep(interval)

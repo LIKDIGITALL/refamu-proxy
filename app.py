@@ -528,11 +528,13 @@ def create_app():
     from auth import auth_bp
     from db_api import db_bp
     from admin_api import admin_bp
-    from api_docs import docs_bp
+    from api_docs import docs_bp  # Swagger UI
+    from docs_api import docs_bp as markdown_docs_bp  # Markdown docs
     app.register_blueprint(auth_bp)
     app.register_blueprint(db_bp)
     app.register_blueprint(admin_bp)
     app.register_blueprint(docs_bp)
+    app.register_blueprint(markdown_docs_bp)
 
     # TNS Référentiel
     import tns.models  # noqa: F401 — let Alembic detect TNS tables
@@ -937,15 +939,22 @@ def create_app():
     @click.argument("username")
     @click.argument("password")
     @click.option("--roles", default="user", help="Comma-separated roles (admin,manager,user,prestataire)")
-    def ensure_user(username, password, roles):
-        """Create a user if it doesn't exist (idempotent). Usage: flask ensure-user <username> <password> [--roles admin]"""
+    @click.option("--force", is_flag=True, help="Force update password and roles even if user exists")
+    def ensure_user(username, password, roles, force):
+        """Create a user if it doesn't exist (idempotent). Usage: flask ensure-user <username> <password> [--roles admin] [--force]"""
         if len(password) < 8:
             click.echo("Error: password must be at least 8 characters.")
             raise SystemExit(1)
 
         existing = User.query.filter_by(username=username).first()
         if existing:
-            click.echo(f"User '{username}' already exists (id={existing.id}), skipping.")
+            if force:
+                existing.password_hash = generate_password_hash(password)
+                existing.roles = roles
+                db.session.commit()
+                click.echo(f"User '{username}' updated (id={existing.id}, roles={roles}).")
+            else:
+                click.echo(f"User '{username}' already exists (id={existing.id}), skipping.")
             return
 
         user = User(

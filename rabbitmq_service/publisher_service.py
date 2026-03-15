@@ -220,6 +220,7 @@ class PublisherAPI:
     def setup_routes(self):
         self.app.router.add_post('/publish', self.handle_publish)
         self.app.router.add_post('/publish/fanout', self.handle_fanout_publish)
+        self.app.router.add_post('/publish/topic', self.handle_topic_publish)
         self.app.router.add_post('/publish/notify', self.handle_notify)
         self.app.router.add_get('/health', self.handle_health)
         self.app.router.add_get('/exchanges', self.handle_list_exchanges)
@@ -288,6 +289,40 @@ class PublisherAPI:
             logger.error(f"Error handling fanout publish request: {e}")
             return web.json_response({'error': 'Internal server error'}, status=500)
     
+    async def handle_topic_publish(self, request):
+        """Publish a message to a TOPIC exchange with a specific routing key.
+
+        Body: {exchange, routing_key, ...message}
+        """
+        try:
+            if not self._check_api_key(request):
+                return web.json_response({'error': 'Unauthorized'}, status=401)
+            data = await request.json()
+            exchange_name = data.pop('exchange', None)
+            routing_key = data.pop('routing_key', None)
+            if not exchange_name or not routing_key:
+                return web.json_response(
+                    {'error': 'Missing required fields: exchange, routing_key'},
+                    status=400,
+                )
+            result = await self.publisher.publish_to_topic(
+                exchange_name, routing_key, data
+            )
+            if result.get('success'):
+                return web.json_response({
+                    'status': 'published',
+                    'exchange': exchange_name,
+                    'routing_key': routing_key,
+                })
+            else:
+                return web.json_response({
+                    'error': 'Publication failed',
+                    'details': result.get('error', ''),
+                }, status=500)
+        except Exception as e:
+            logger.error(f"Error handling topic publish request: {e}")
+            return web.json_response({'error': 'Internal server error'}, status=500)
+
     async def handle_notify(self, request):
         """Receive a data change notification from admin API and distribute to subscribers."""
         try:
@@ -365,7 +400,7 @@ async def main():
     await publisher.connect()
 
     registry = SubscriberRegistry(app=flask_app)
-    notification_svc = NotificationService(publisher, registry)
+    notification_svc = NotificationService(publisher, registry, app=flask_app)
 
     api = PublisherAPI(publisher, notification_service=notification_svc)
     runner = web.AppRunner(api.app)
