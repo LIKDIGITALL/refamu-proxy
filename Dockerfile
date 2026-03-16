@@ -15,10 +15,11 @@ RUN pip install --no-cache-dir -r requirements.txt
 RUN useradd --create-home appuser
 
 # Copy application (owned by appuser)
-COPY --chown=appuser:appuser app.py config.py extensions.py models.py auth.py decorators.py db_api.py admin_api.py api_docs.py consumer.py bridge_publisher.py import_sejours.py import_prescripteurs.py import_icd.py backup_restore.py import_service.py ./
+COPY --chown=appuser:appuser app.py config.py extensions.py models.py auth.py decorators.py db_api.py admin_api.py api_docs.py consumer.py bridge_publisher.py import_sejours.py import_prescripteurs.py import_icd.py import_ald.py backup_restore.py import_service.py docs_api.py patient_sync.py ./
 COPY --chown=appuser:appuser tns/ ./tns/
 COPY --chown=appuser:appuser migrations/ ./migrations/
 COPY --chown=appuser:appuser data/ ./data/
+COPY --chown=appuser:appuser docs/ ./docs/
 COPY --chown=appuser:appuser entrypoint.sh .
 RUN chmod +x entrypoint.sh
 

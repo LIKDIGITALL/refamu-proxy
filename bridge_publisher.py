@@ -75,10 +75,13 @@ def publish_to_bridge(entity_type: str, records: list, action: str = "synced"):
         records: list of bridge-format dicts (from _*_to_bridge helpers)
         action: routing key suffix (default 'synced')
     """
+    logger.info(f"publish_to_bridge called: entity_type={entity_type}, action={action}, records_count={len(records)}, BRIDGE_ENABLED={BRIDGE_ENABLED}")
     if not BRIDGE_ENABLED:
+        logger.info("BRIDGE_ENABLED is False, skipping publish")
         return
 
     if not records:
+        logger.info("No records to publish")
         return
 
     routing_key = f"refdata.{entity_type}.{action}"
@@ -94,6 +97,7 @@ def publish_to_bridge(entity_type: str, records: list, action: str = "synced"):
 
     try:
         import requests as http_requests
+        logger.info(f"Publishing to {PUBLISHER_URL}/publish/topic with exchange={BRIDGE_EXCHANGE}, routing_key={routing_key}")
         resp = http_requests.post(
             f"{PUBLISHER_URL}/publish/topic",
             json=bridge_message,

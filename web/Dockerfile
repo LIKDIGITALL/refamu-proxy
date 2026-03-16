@@ -27,5 +27,6 @@ USER nextjs
 EXPOSE 3000
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
+ENV MQ_CONSUMER_URL=http://refamu-rmq-consumer:8081
 
 CMD ["node", "server.js"]

@@ -694,6 +694,7 @@ def _notify_subscribers(action, entity_type, record_id, record_data=None):
         _admin_logger.warning(f"Subscriber notification failed for {entity_type}.{action}: {e}")
 
     # Also publish to bridge for entities that have bridge_entity_type configured
+    _admin_logger.info(f"_notify_subscribers called: action={action}, entity_type={entity_type}, record_id={record_id}")
     _publish_bridge_if_applicable(action, entity_type, record_id, record_data)
 
 
@@ -701,11 +702,14 @@ def _publish_bridge_if_applicable(action, entity_type, record_id, record_data=No
     """Publish to siamu.bridge TOPIC exchange for bridged entity types."""
     config = MODEL_REGISTRY.get(entity_type, {})
     bridge_entity = config.get("bridge_entity_type")
+    _admin_logger.info(f"_publish_bridge_if_applicable: entity_type={entity_type}, bridge_entity={bridge_entity}, action={action}")
     if not bridge_entity:
+        _admin_logger.info(f"No bridge_entity configured for {entity_type}")
         return
 
     # Only publish for create/update/publish actions (not reject/delete)
     if action not in ("create", "update", "publish"):
+        _admin_logger.info(f"Action {action} not in publishable actions")
         return
 
     try:
@@ -724,6 +728,7 @@ def _publish_bridge_if_applicable(action, entity_type, record_id, record_data=No
         else:
             return
         publish_to_bridge(bridge_entity, [record])
+        _admin_logger.info(f"Bridge publish called for {entity_type} with record: {record}")
     except Exception as e:
         _admin_logger.warning(f"Bridge publish failed for {entity_type}: {e}")
 
@@ -862,6 +867,12 @@ def _register_crud(bp, name, config):
         item.updated_by_id = user.id
         if not user.has_any_role("admin", "manager"):
             item.publish_status = "pending"
+        else:
+            # Auto-publish for admin/manager
+            item.publish_status = "published"
+            item.published_by_id = user.id
+            from datetime import datetime
+            item.published_at = datetime.utcnow()
 
         if on_update:
             on_update(item)
