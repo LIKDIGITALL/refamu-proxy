@@ -93,6 +93,12 @@ services:
 
   # ---------- Next.js Web UI ----------
   refamu-web:
+    build:
+      context: ./web
+      platforms:
+        - linux/amd64
+      args:
+        NEXT_PUBLIC_API_URL: http://refamu-proxy:5001
     image: liksoft/refamu-web:${REFAMU_VERSION:-latest}
     restart: unless-stopped
     ports:
