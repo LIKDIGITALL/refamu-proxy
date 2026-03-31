@@ -59,6 +59,14 @@ VALID_ROUTES: Dict[str, Tuple[str, str]] = {
     "refamu.normal.patient.list":            ("patient", "list"),
     "refamu.normal.patient.search":          ("patient", "search"),
 
+    # ---- FAST lane: diseases & ALD ----
+    "refamu.fast.disease.get":               ("disease", "get"),
+    "refamu.fast.ald.get":                   ("ald", "get"),
+
+    # ---- NORMAL lane: diseases & ALD lists ----
+    "refamu.normal.disease.list":            ("disease", "list"),
+    "refamu.normal.ald.list":               ("ald", "list"),
+
     # ---- BULK lane: large exports ----
     "refamu.bulk.acte.export":               ("acte", "export"),
     "refamu.bulk.produit.export":            ("produit", "export"),
@@ -66,6 +74,8 @@ VALID_ROUTES: Dict[str, Tuple[str, str]] = {
     "refamu.bulk.prestataire.export":        ("prestataire", "export"),
     "refamu.bulk.prescripteur.export":       ("prescripteur", "export"),
     "refamu.bulk.patient.export":            ("patient", "export"),
+    "refamu.bulk.disease.export":            ("disease", "export"),
+    "refamu.bulk.ald.export":               ("ald", "export"),
     "refamu.bulk.tns_acte.export":           ("tns_acte", "export"),
     "refamu.bulk.tns_produit.export":        ("tns_produit", "export"),
     "refamu.bulk.tns_sejour.export":         ("tns_sejour", "export"),

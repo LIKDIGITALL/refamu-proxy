@@ -78,6 +78,12 @@ class RequestHandler:
             ("patient", "list"):             lambda p: self.dp.list_patients(p),
             ("patient", "search"):           lambda p: self.dp.search_patients(p),
 
+            # ---- FAST/NORMAL: Diseases & ALD ----
+            ("disease", "get"):              lambda p: self.dp.get_disease(p),
+            ("disease", "list"):             lambda p: self.dp.list_diseases(p),
+            ("ald", "get"):                  lambda p: self.dp.get_ald(p),
+            ("ald", "list"):                 lambda p: self.dp.list_ald(p),
+
             # ---- BULK: exports ----
             ("acte", "export"):              lambda p: self.dp.export_actes(p),
             ("produit", "export"):           lambda p: self.dp.export_produits(p),
@@ -85,6 +91,8 @@ class RequestHandler:
             ("prestataire", "export"):       lambda p: self.dp.export_prestataires(p),
             ("prescripteur", "export"):      lambda p: self.dp.export_prescripteurs(p),
             ("patient", "export"):           lambda p: self.dp.export_patients(p),
+            ("disease", "export"):           lambda p: self.dp.export_diseases(p),
+            ("ald", "export"):               lambda p: self.dp.export_ald(p),
             ("tns_acte", "export"):          lambda p: self.dp.export_tns_actes(p),
             ("tns_produit", "export"):       lambda p: self.dp.export_tns_produits(p),
             ("tns_sejour", "export"):        lambda p: self.dp.export_tns_sejours(p),

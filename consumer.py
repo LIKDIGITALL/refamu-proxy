@@ -85,11 +85,14 @@ def upsert_acte(details: dict):
     acte = ActeMedical.query.filter_by(code=code).first()
     if acte:
         acte.libelle = libelle or acte.libelle
-        acte.statut = info.get("statut", acte.statut)
-        acte.article = info.get("article", acte.article)
-        acte.chapitre = info.get("chapitre", acte.chapitre)
-        acte.titre = info.get("titre", acte.titre)
-        acte.extra_info = info
+        acte.statut = info.get("statut") or acte.statut
+        acte.article = info.get("article") or acte.article
+        acte.chapitre = info.get("chapitre") or acte.chapitre
+        acte.titre = info.get("titre") or acte.titre
+        if acte.extra_info:
+            acte.extra_info = {**acte.extra_info, **{k: v for k, v in info.items() if v}}
+        else:
+            acte.extra_info = info
         acte.last_seen_at = datetime.utcnow()
     else:
         acte = ActeMedical(
@@ -117,16 +120,19 @@ def upsert_medicament(details: dict):
 
     prod = ProduitPharmaceutique.query.filter_by(code=code).first()
     if prod:
-        prod.nom_commercial = info.get("nom_commercial") or info.get("nom", prod.nom_commercial)
-        prod.dci = info.get("dci", prod.dci)
-        prod.forme = info.get("forme", prod.forme)
-        prod.type_medicament = info.get("type_medicament") or info.get("type", prod.type_medicament)
-        prod.dosage = info.get("dosage", prod.dosage)
-        prod.groupe_therapeutique = info.get("groupe_therapeutique", prod.groupe_therapeutique)
-        prod.type_emballage = info.get("type_emballage", prod.type_emballage)
-        prod.quantite = info.get("quantite", prod.quantite)
-        prod.statut = info.get("statut", prod.statut)
-        prod.extra_info = info
+        prod.nom_commercial = info.get("nom_commercial") or info.get("nom") or prod.nom_commercial
+        prod.dci = info.get("dci") or prod.dci
+        prod.forme = info.get("forme") or prod.forme
+        prod.type_medicament = info.get("type_medicament") or info.get("type") or prod.type_medicament
+        prod.dosage = info.get("dosage") or prod.dosage
+        prod.groupe_therapeutique = info.get("groupe_therapeutique") or prod.groupe_therapeutique
+        prod.type_emballage = info.get("type_emballage") or prod.type_emballage
+        prod.quantite = info.get("quantite") or prod.quantite
+        prod.statut = info.get("statut") or prod.statut
+        if prod.extra_info:
+            prod.extra_info = {**prod.extra_info, **{k: v for k, v in info.items() if v}}
+        else:
+            prod.extra_info = info
         prod.last_seen_at = datetime.utcnow()
     else:
         prod = ProduitPharmaceutique(
@@ -364,28 +370,31 @@ def upsert_prestataire(data: dict):
 
     prest = Prestataire.query.filter_by(code=code).first()
     if prest:
-        prest.nom = data.get("nom", prest.nom)
-        prest.type_prestataire = data.get("type_prestataire", prest.type_prestataire)
-        prest.secteur = data.get("secteur", prest.secteur)
-        prest.niveau_soins = data.get("niveau_soins", prest.niveau_soins)
-        prest.region = data.get("region", prest.region)
-        prest.district_sanitaire = data.get("district_sanitaire", prest.district_sanitaire)
-        prest.statut = data.get("statut", prest.statut)
-        if "actif" in data:
+        prest.nom = data.get("nom") or prest.nom
+        prest.type_prestataire = data.get("type_prestataire") or prest.type_prestataire
+        prest.secteur = data.get("secteur") or prest.secteur
+        prest.niveau_soins = data.get("niveau_soins") or prest.niveau_soins
+        prest.region = data.get("region") or prest.region
+        prest.district_sanitaire = data.get("district_sanitaire") or prest.district_sanitaire
+        prest.statut = data.get("statut") or prest.statut
+        if "actif" in data and data["actif"] is not None:
             prest.actif = data["actif"]
-        if "can_do_polyvalent_rea" in data:
+        if "can_do_polyvalent_rea" in data and data["can_do_polyvalent_rea"] is not None:
             prest.can_do_polyvalent_rea = data["can_do_polyvalent_rea"]
-        prest.telephone = data.get("telephone", prest.telephone)
-        prest.email = data.get("email", prest.email)
-        prest.adresse = data.get("adresse", prest.adresse)
-        prest.numero_employeur = data.get("numero_employeur", prest.numero_employeur)
-        prest.banque = data.get("banque", prest.banque)
-        prest.numero_compte = data.get("numero_compte", prest.numero_compte)
-        prest.agence_code = data.get("agence_code", prest.agence_code)
-        prest.agence_nom = data.get("agence_nom", prest.agence_nom)
-        if "reference" in data:
+        prest.telephone = data.get("telephone") or prest.telephone
+        prest.email = data.get("email") or prest.email
+        prest.adresse = data.get("adresse") or prest.adresse
+        prest.numero_employeur = data.get("numero_employeur") or prest.numero_employeur
+        prest.banque = data.get("banque") or prest.banque
+        prest.numero_compte = data.get("numero_compte") or prest.numero_compte
+        prest.agence_code = data.get("agence_code") or prest.agence_code
+        prest.agence_nom = data.get("agence_nom") or prest.agence_nom
+        if data.get("reference"):
             prest.reference = data["reference"]
-        prest.extra_info = data
+        if prest.extra_info:
+            prest.extra_info = {**prest.extra_info, **{k: v for k, v in data.items() if v}}
+        else:
+            prest.extra_info = data
         prest.last_seen_at = datetime.utcnow()
     else:
         prest = Prestataire(

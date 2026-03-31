@@ -867,6 +867,120 @@ def create_app():
             "modules": {k: v["label"] for k, v in Config.MODULES.items()},
         }, message="PrestaPlus INAM Proxy v3 running")
 
+    @app.route("/api/v1/status", methods=["GET"])
+    def status_page():
+        """Status page — checks all services and returns their state."""
+        from models import (ActeMedical, ProduitPharmaceutique, SejourHospitalier,
+                            Prestataire, Prescripteur, Patient, Disease, AldRef,
+                            ConsumerState)
+        from bridge_publisher import PUBLISHER_URL, BRIDGE_ENABLED, BRIDGE_EXCHANGE
+
+        services = {}
+
+        # 1. Database (PostgreSQL)
+        try:
+            count = db.session.execute(db.text("SELECT 1")).scalar()
+            actes = db.session.query(ActeMedical).count()
+            produits = db.session.query(ProduitPharmaceutique).count()
+            sejours = db.session.query(SejourHospitalier).count()
+            prestataires = db.session.query(Prestataire).count()
+            prescripteurs = db.session.query(Prescripteur).count()
+            patients = db.session.query(Patient).count()
+            diseases = db.session.query(Disease).count()
+            alds = db.session.query(AldRef).count()
+            services["database"] = {
+                "status": "up",
+                "type": "PostgreSQL",
+                "uri": Config.SQLALCHEMY_DATABASE_URI.split("@")[-1] if "@" in Config.SQLALCHEMY_DATABASE_URI else "local",
+                "records": {
+                    "actes": actes,
+                    "produits": produits,
+                    "sejours": sejours,
+                    "prestataires": prestataires,
+                    "prescripteurs": prescripteurs,
+                    "patients": patients,
+                    "diseases": diseases,
+                    "alds": alds,
+                },
+            }
+        except Exception as e:
+            services["database"] = {"status": "down", "error": str(e)}
+
+        # 2. PrestaPlus upstream
+        try:
+            r = http_requests.get(Config.PRESTAPLUS_BASE_URL, timeout=5)
+            services["prestaplus_upstream"] = {
+                "status": "up" if r.status_code < 500 else "degraded",
+                "url": Config.PRESTAPLUS_BASE_URL,
+                "http_code": r.status_code,
+                "response_time_ms": int(r.elapsed.total_seconds() * 1000),
+            }
+        except Exception as e:
+            services["prestaplus_upstream"] = {
+                "status": "down",
+                "url": Config.PRESTAPLUS_BASE_URL,
+                "error": str(e),
+            }
+
+        # 3. RabbitMQ Bridge Publisher
+        if BRIDGE_ENABLED:
+            try:
+                r = http_requests.get(f"{PUBLISHER_URL}/health", timeout=3)
+                services["rabbitmq_publisher"] = {
+                    "status": "up" if r.status_code == 200 else "degraded",
+                    "url": PUBLISHER_URL,
+                    "exchange": BRIDGE_EXCHANGE,
+                    "http_code": r.status_code,
+                }
+            except Exception as e:
+                services["rabbitmq_publisher"] = {
+                    "status": "down",
+                    "url": PUBLISHER_URL,
+                    "exchange": BRIDGE_EXCHANGE,
+                    "error": str(e),
+                }
+        else:
+            services["rabbitmq_publisher"] = {"status": "disabled"}
+
+        # 4. Consumer (crawler) state
+        try:
+            state = db.session.query(ConsumerState).first()
+            if state:
+                services["consumer"] = {
+                    "status": "active" if state.is_running else "idle",
+                    "current_prefix": state.current_prefix,
+                    "cycle_count": state.cycle_count,
+                    "last_run_at": state.last_run_at.isoformat() if state.last_run_at else None,
+                    "interval_seconds": Config.CONSUMER_INTERVAL_SECONDS,
+                }
+            else:
+                services["consumer"] = {"status": "not_initialized"}
+        except Exception as e:
+            services["consumer"] = {"status": "unknown", "error": str(e)}
+
+        # 5. Cache
+        services["cache"] = {
+            "status": "enabled" if Config.CACHE_ENABLED else "disabled",
+            "size": cache.size,
+            "ttl_seconds": Config.CACHE_TTL_SECONDS,
+        }
+
+        # Overall status
+        statuses = [s.get("status") for s in services.values()]
+        if all(s in ("up", "active", "idle", "enabled", "disabled", "not_initialized") for s in statuses):
+            overall = "healthy"
+        elif any(s == "down" for s in statuses):
+            overall = "unhealthy"
+        else:
+            overall = "degraded"
+
+        return _resp(data={
+            "overall": overall,
+            "version": "3.0",
+            "timestamp": datetime.utcnow().isoformat() + "Z",
+            "services": services,
+        }, message=f"System status: {overall}")
+
     @app.route("/api/v1/modules", methods=["GET"])
     def list_modules():
         info = {}

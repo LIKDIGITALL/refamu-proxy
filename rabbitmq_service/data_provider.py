@@ -189,6 +189,28 @@ class DataProvider:
         return await self.execute(self._search_patients, params)
 
     # ===================================================================
+    # Diseases & ALD
+    # ===================================================================
+
+    async def get_disease(self, params: dict) -> Optional[dict]:
+        return await self.execute(self._get_disease, params)
+
+    async def list_diseases(self, params: dict) -> dict:
+        return await self.execute(self._list_diseases, params)
+
+    async def export_diseases(self, params: dict) -> dict:
+        return await self.execute(self._export_diseases, params)
+
+    async def get_ald(self, params: dict) -> Optional[dict]:
+        return await self.execute(self._get_ald, params)
+
+    async def list_ald(self, params: dict) -> dict:
+        return await self.execute(self._list_ald, params)
+
+    async def export_ald(self, params: dict) -> dict:
+        return await self.execute(self._export_ald, params)
+
+    # ===================================================================
     # TNS Referential (tns/api.py mirrors)
     # ===================================================================
 
@@ -1498,6 +1520,135 @@ class DataProvider:
         ).limit(page_size).all()
         return {
             "items": [_patient_to_dict(p) for p in items],
+            "total": total, "page": page, "page_size": page_size,
+            "total_pages": max(1, (total + page_size - 1) // page_size),
+        }
+
+    # ---- Diseases ----
+
+    @staticmethod
+    def _get_disease(params):
+        from db_api import _disease_to_dict, _ald_to_dict
+        from models import Disease, AldRef
+
+        code = (params.get("code") or "").strip()
+        d = Disease.query.filter_by(code=code, publish_status="published").first()
+        if not d:
+            return None
+        data = _disease_to_dict(d)
+        alds = AldRef.query.filter_by(disease_code=d.code).all()
+        data["alds"] = [_ald_to_dict(a) for a in alds]
+        return data
+
+    @staticmethod
+    def _list_diseases(params):
+        from db_api import _disease_to_dict
+        from models import Disease
+        from sqlalchemy import or_
+
+        page = max(1, int(params.get("page", 1)))
+        page_size = min(100, max(1, int(params.get("page_size", 20))))
+        search = (params.get("search") or "").strip()
+        is_longterm = (params.get("is_longterm") or "").strip()
+        active_filter = (params.get("active") or "").strip()
+
+        q = Disease.query.filter(Disease.publish_status == "published")
+        if search:
+            q = q.filter(or_(
+                Disease.code.ilike(f"%{search}%"),
+                Disease.name.ilike(f"%{search}%"),
+                Disease.description.ilike(f"%{search}%"),
+            ))
+        if is_longterm:
+            q = q.filter(Disease.is_longterm == (is_longterm.lower() in ("true", "1", "oui")))
+        if active_filter:
+            q = q.filter(Disease.active == (active_filter.lower() in ("true", "1", "oui")))
+
+        q = q.order_by(Disease.code)
+        total = q.count()
+        items = q.offset((page - 1) * page_size).limit(page_size).all()
+        return {
+            "items": [_disease_to_dict(d) for d in items],
+            "total": total, "page": page, "page_size": page_size,
+            "total_pages": max(1, (total + page_size - 1) // page_size),
+        }
+
+    @staticmethod
+    def _export_diseases(params):
+        from db_api import _disease_to_dict
+        from models import Disease
+
+        page = max(1, int(params.get("page", 1)))
+        page_size = min(5000, max(1, int(params.get("page_size", 1000))))
+        q = Disease.query.filter_by(publish_status="published").order_by(Disease.code)
+        total = q.count()
+        items = q.offset((page - 1) * page_size).limit(page_size).all()
+        return {
+            "items": [_disease_to_dict(d) for d in items],
+            "total": total, "page": page, "page_size": page_size,
+            "total_pages": max(1, (total + page_size - 1) // page_size),
+        }
+
+    # ---- ALD ----
+
+    @staticmethod
+    def _get_ald(params):
+        from db_api import _ald_to_dict, _disease_to_dict
+        from models import AldRef
+
+        code = (params.get("code") or "").strip()
+        ald = AldRef.query.filter_by(code=code, publish_status="published").first()
+        if not ald:
+            return None
+        data = _ald_to_dict(ald)
+        if ald.disease:
+            data["disease"] = _disease_to_dict(ald.disease)
+        return data
+
+    @staticmethod
+    def _list_ald(params):
+        from db_api import _ald_to_dict
+        from models import AldRef
+        from sqlalchemy import or_
+
+        page = max(1, int(params.get("page", 1)))
+        page_size = min(100, max(1, int(params.get("page_size", 20))))
+        search = (params.get("search") or "").strip()
+        active_filter = (params.get("active") or "").strip()
+        disease_code = (params.get("disease_code") or "").strip()
+
+        q = AldRef.query.filter(AldRef.publish_status == "published")
+        if search:
+            q = q.filter(or_(
+                AldRef.code.ilike(f"%{search}%"),
+                AldRef.name.ilike(f"%{search}%"),
+            ))
+        if active_filter:
+            q = q.filter(AldRef.active == (active_filter.lower() in ("true", "1", "oui")))
+        if disease_code:
+            q = q.filter(AldRef.disease_code == disease_code)
+
+        q = q.order_by(AldRef.code)
+        total = q.count()
+        items = q.offset((page - 1) * page_size).limit(page_size).all()
+        return {
+            "items": [_ald_to_dict(a) for a in items],
+            "total": total, "page": page, "page_size": page_size,
+            "total_pages": max(1, (total + page_size - 1) // page_size),
+        }
+
+    @staticmethod
+    def _export_ald(params):
+        from db_api import _ald_to_dict
+        from models import AldRef
+
+        page = max(1, int(params.get("page", 1)))
+        page_size = min(5000, max(1, int(params.get("page_size", 1000))))
+        q = AldRef.query.filter_by(publish_status="published").order_by(AldRef.code)
+        total = q.count()
+        items = q.offset((page - 1) * page_size).limit(page_size).all()
+        return {
+            "items": [_ald_to_dict(a) for a in items],
             "total": total, "page": page, "page_size": page_size,
             "total_pages": max(1, (total + page_size - 1) // page_size),
         }

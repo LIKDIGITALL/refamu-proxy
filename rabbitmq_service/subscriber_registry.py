@@ -25,6 +25,8 @@ ROUTE_TO_ENTITY = {
     "prescripteur": "prescripteurs",
     "patient": "patients",
     "tarif": "tarifs",
+    "disease": "diseases",
+    "ald": "ald",
     "tns_acte": "actes",
     "tns_produit": "produits",
     "tns_sejour": "sejours",
@@ -33,7 +35,7 @@ ROUTE_TO_ENTITY = {
 # All entity types a subscriber should be registered for.
 ALL_ENTITY_TYPES = list({
     "actes", "produits", "sejours", "prestataires",
-    "prescripteurs", "patients", "tarifs",
+    "prescripteurs", "patients", "tarifs", "diseases", "ald",
 })
 
 # Also map admin MODEL_REGISTRY keys for tarif-related entities.
