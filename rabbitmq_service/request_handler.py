@@ -84,6 +84,14 @@ class RequestHandler:
             ("ald", "get"):                  lambda p: self.dp.get_ald(p),
             ("ald", "list"):                 lambda p: self.dp.list_ald(p),
 
+            # ---- NORMAL: upsert (ingest) ----
+            ("acte", "upsert"):              lambda p: self.dp.upsert_acte(p),
+            ("produit", "upsert"):           lambda p: self.dp.upsert_produit(p),
+            ("prestataire", "upsert"):       lambda p: self.dp.upsert_prestataire(p),
+            ("prescripteur", "upsert"):      lambda p: self.dp.upsert_prescripteur(p),
+            ("disease", "upsert"):           lambda p: self.dp.upsert_disease(p),
+            ("ald", "upsert"):               lambda p: self.dp.upsert_ald(p),
+
             # ---- BULK: exports ----
             ("acte", "export"):              lambda p: self.dp.export_actes(p),
             ("produit", "export"):           lambda p: self.dp.export_produits(p),
@@ -129,7 +137,8 @@ class RequestHandler:
             )
 
         lane, entity, action = parsed
-        params = body.get("params", {})
+        # Upsert actions use 'data' field, others use 'params'
+        params = body.get("data", {}) if action == "upsert" else body.get("params", {})
 
         # 3. Find handler
         handler = self._handlers.get((entity, action))

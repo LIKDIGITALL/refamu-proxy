@@ -914,6 +914,18 @@ def _register_crud(bp, name, config):
         _notify_subscribers("publish", name, item.id, item_dict)
         return _resp(data=item_dict, message="Published")
 
+    # NEIGHBORS (prev/next navigation)
+    @bp.route(f"/{name}/<int:item_id>/neighbors", methods=["GET"], endpoint=f"admin_{name}_neighbors")
+    @jwt_or_api_key_required
+    @role_required("admin", "manager", "user")
+    def get_neighbors(item_id):
+        prev_item = Model.query.filter(Model.id < item_id).order_by(Model.id.desc()).first()
+        next_item = Model.query.filter(Model.id > item_id).order_by(Model.id.asc()).first()
+        return _resp(data={
+            "prev_id": prev_item.id if prev_item else None,
+            "next_id": next_item.id if next_item else None,
+        })
+
     # REJECT (back to draft)
     @bp.route(f"/{name}/<int:item_id>/reject", methods=["POST"], endpoint=f"admin_{name}_reject")
     @jwt_or_api_key_required

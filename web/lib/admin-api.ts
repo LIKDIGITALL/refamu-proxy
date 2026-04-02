@@ -196,6 +196,16 @@ export async function adminGet(
   return res.data.data;
 }
 
+export async function adminGetNeighbors(
+  model: string,
+  id: number
+): Promise<{ prev_id: number | null; next_id: number | null }> {
+  const res = await adminApi.get<
+    ApiResponse<{ prev_id: number | null; next_id: number | null }>
+  >(`/api/v2/admin/${model}/${id}/neighbors`);
+  return res.data.data;
+}
+
 export async function adminCreate(
   model: string,
   data: Record<string, unknown>

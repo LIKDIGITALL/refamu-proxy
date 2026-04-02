@@ -176,10 +176,10 @@ class RabbitMQConsumerService:
                 if reply_exchange and status == "success":
                     self._register_subscriber(reply_exchange, routing_key)
 
-                # Publish response
+                # Publish response (skip for fire-and-forget upserts)
+                action_type = self._action_from_rk(routing_key)
                 if reply_exchange:
                     await self._publish_reply(response, reply_exchange, request_id)
-                    # Log sent reply
                     self._log(
                         direction="sent",
                         exchange=reply_exchange,
@@ -190,6 +190,10 @@ class RabbitMQConsumerService:
                         status="success",
                         message_id=request_id,
                         payload_summary=f"reply to {routing_key}",
+                    )
+                elif action_type == "upsert":
+                    logger.info(
+                        f"[{request_id}] Upsert completed (fire-and-forget): {status}"
                     )
                 else:
                     logger.warning(

@@ -59,6 +59,14 @@ VALID_ROUTES: Dict[str, Tuple[str, str]] = {
     "refamu.normal.patient.list":            ("patient", "list"),
     "refamu.normal.patient.search":          ("patient", "search"),
 
+    # ---- NORMAL lane: upsert (ingest from external sources) ----
+    "refamu.normal.acte.upsert":             ("acte", "upsert"),
+    "refamu.normal.produit.upsert":          ("produit", "upsert"),
+    "refamu.normal.prestataire.upsert":      ("prestataire", "upsert"),
+    "refamu.normal.prescripteur.upsert":     ("prescripteur", "upsert"),
+    "refamu.normal.disease.upsert":          ("disease", "upsert"),
+    "refamu.normal.ald.upsert":             ("ald", "upsert"),
+
     # ---- FAST lane: diseases & ALD ----
     "refamu.fast.disease.get":               ("disease", "get"),
     "refamu.fast.ald.get":                   ("ald", "get"),
@@ -83,6 +91,9 @@ VALID_ROUTES: Dict[str, Tuple[str, str]] = {
 
 # Actions that require a "code" param
 ACTIONS_REQUIRING_CODE = {"get"}
+
+# Actions that are fire-and-forget (no reply_exchange required, data in body)
+ACTIONS_FIRE_AND_FORGET = {"upsert"}
 
 # Actions that require entity_type + entity_code
 ACTIONS_REQUIRING_ENTITY_REF = {"history"}
@@ -133,9 +144,15 @@ def validate_request(
     if not body.get("request_id"):
         return False, "Missing required field: request_id"
 
-    # 3. Check reply_exchange
-    if not body.get("reply_exchange"):
-        return False, "Missing required field: reply_exchange"
+    # 3. Upsert actions are fire-and-forget (no reply_exchange needed)
+    if action not in ACTIONS_FIRE_AND_FORGET:
+        if not body.get("reply_exchange"):
+            return False, "Missing required field: reply_exchange"
+
+    # 4. Upsert requires 'data' in body
+    if action in ACTIONS_FIRE_AND_FORGET:
+        if not body.get("data"):
+            return False, f"Action '{action}' requires 'data' in body"
 
     params = body.get("params", {})
 

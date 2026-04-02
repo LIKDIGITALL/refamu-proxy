@@ -211,6 +211,28 @@ class DataProvider:
         return await self.execute(self._export_ald, params)
 
     # ===================================================================
+    # Upsert (ingest from external sources)
+    # ===================================================================
+
+    async def upsert_acte(self, data: dict) -> dict:
+        return await self.execute(self._upsert_acte, data)
+
+    async def upsert_produit(self, data: dict) -> dict:
+        return await self.execute(self._upsert_produit, data)
+
+    async def upsert_prestataire(self, data: dict) -> dict:
+        return await self.execute(self._upsert_prestataire, data)
+
+    async def upsert_prescripteur(self, data: dict) -> dict:
+        return await self.execute(self._upsert_prescripteur, data)
+
+    async def upsert_disease(self, data: dict) -> dict:
+        return await self.execute(self._upsert_disease, data)
+
+    async def upsert_ald(self, data: dict) -> dict:
+        return await self.execute(self._upsert_ald, data)
+
+    # ===================================================================
     # TNS Referential (tns/api.py mirrors)
     # ===================================================================
 
@@ -1652,3 +1674,197 @@ class DataProvider:
             "total": total, "page": page, "page_size": page_size,
             "total_pages": max(1, (total + page_size - 1) // page_size),
         }
+
+    # ---- Upsert (ingest from external sources) ----
+    # Merge-only: only non-empty fields overwrite existing values
+
+    @staticmethod
+    def _upsert_acte(data):
+        from models import ActeMedical
+        from extensions import db
+        from datetime import datetime
+
+        code = (data.get("code") or "").strip()
+        if not code:
+            return {"error": "Missing required field: code"}
+
+        acte = ActeMedical.query.filter_by(code=code).first()
+        action = "updated"
+        if not acte:
+            acte = ActeMedical(code=code)
+            db.session.add(acte)
+            action = "created"
+
+        acte.libelle = data.get("libelle") or acte.libelle
+        acte.statut = data.get("statut") or acte.statut
+        acte.article = data.get("article") or acte.article
+        acte.chapitre = data.get("chapitre") or acte.chapitre
+        acte.titre = data.get("titre") or acte.titre
+        acte.publish_status = "published"
+        acte.last_seen_at = datetime.utcnow()
+        db.session.commit()
+        return {"action": action, "code": code}
+
+    @staticmethod
+    def _upsert_produit(data):
+        from models import ProduitPharmaceutique
+        from extensions import db
+        from datetime import datetime
+
+        code = (data.get("code") or "").strip()
+        if not code:
+            return {"error": "Missing required field: code"}
+
+        prod = ProduitPharmaceutique.query.filter_by(code=code).first()
+        action = "updated"
+        if not prod:
+            prod = ProduitPharmaceutique(code=code)
+            db.session.add(prod)
+            action = "created"
+
+        prod.nom_commercial = data.get("nom_commercial") or prod.nom_commercial
+        prod.dci = data.get("dci") or prod.dci
+        prod.forme = data.get("forme") or prod.forme
+        prod.type_medicament = data.get("type_medicament") or prod.type_medicament
+        prod.dosage = data.get("dosage") or prod.dosage
+        prod.groupe_therapeutique = data.get("groupe_therapeutique") or prod.groupe_therapeutique
+        prod.type_emballage = data.get("type_emballage") or prod.type_emballage
+        prod.quantite = data.get("quantite") or prod.quantite
+        prod.statut = data.get("statut") or prod.statut
+        prod.publish_status = "published"
+        prod.last_seen_at = datetime.utcnow()
+        db.session.commit()
+        return {"action": action, "code": code}
+
+    @staticmethod
+    def _upsert_prestataire(data):
+        from models import Prestataire
+        from extensions import db
+        from datetime import datetime
+
+        code = (data.get("code") or "").strip()
+        if not code:
+            return {"error": "Missing required field: code"}
+
+        prest = Prestataire.query.filter_by(code=code).first()
+        action = "updated"
+        if not prest:
+            prest = Prestataire(code=code, nom=data.get("nom") or code)
+            db.session.add(prest)
+            action = "created"
+
+        prest.nom = data.get("nom") or prest.nom
+        prest.reference = data.get("reference") or prest.reference
+        prest.type_prestataire = data.get("type_prestataire") or prest.type_prestataire
+        prest.secteur = data.get("secteur") or prest.secteur
+        prest.niveau_soins = data.get("niveau_soins") or prest.niveau_soins
+        prest.region = data.get("region") or prest.region
+        prest.district_sanitaire = data.get("district_sanitaire") or prest.district_sanitaire
+        prest.statut = data.get("statut") or prest.statut
+        if "actif" in data and data["actif"] is not None:
+            prest.actif = data["actif"]
+        prest.telephone = data.get("telephone") or prest.telephone
+        prest.email = data.get("email") or prest.email
+        prest.adresse = data.get("adresse") or prest.adresse
+        prest.numero_employeur = data.get("numero_employeur") or prest.numero_employeur
+        prest.banque = data.get("banque") or prest.banque
+        prest.numero_compte = data.get("numero_compte") or prest.numero_compte
+        prest.agence_code = data.get("agence_code") or prest.agence_code
+        prest.agence_nom = data.get("agence_nom") or prest.agence_nom
+        prest.publish_status = "published"
+        prest.last_seen_at = datetime.utcnow()
+        db.session.commit()
+        return {"action": action, "code": code}
+
+    @staticmethod
+    def _upsert_prescripteur(data):
+        from models import Prescripteur
+        from extensions import db
+
+        code = (data.get("code") or "").strip()
+        if not code:
+            return {"error": "Missing required field: code"}
+
+        presc = Prescripteur.query.filter_by(code=code).first()
+        action = "updated"
+        if not presc:
+            presc = Prescripteur(code=code, nom=data.get("nom") or code)
+            db.session.add(presc)
+            action = "created"
+
+        presc.nom = data.get("nom") or presc.nom
+        presc.prenom = data.get("prenom") or presc.prenom
+        presc.specialite = data.get("specialite") or presc.specialite
+        presc.corps = data.get("corps") or presc.corps
+        presc.telephone = data.get("telephone") or presc.telephone
+        presc.telephone2 = data.get("telephone2") or presc.telephone2
+        presc.email = data.get("email") or presc.email
+        presc.adresse = data.get("adresse") or presc.adresse
+        presc.fax = data.get("fax") or presc.fax
+        presc.num_carte_identite = data.get("num_carte_identite") or presc.num_carte_identite
+        presc.publish_status = "published"
+        db.session.commit()
+        return {"action": action, "code": code}
+
+    @staticmethod
+    def _upsert_disease(data):
+        from models import Disease
+        from extensions import db
+        from datetime import datetime
+
+        code = (data.get("code") or "").strip()
+        if not code:
+            return {"error": "Missing required field: code"}
+
+        disease = Disease.query.filter_by(code=code).first()
+        action = "updated"
+        if not disease:
+            disease = Disease(code=code)
+            db.session.add(disease)
+            action = "created"
+
+        disease.name = data.get("name") or disease.name
+        disease.description = data.get("description") or disease.description
+        disease.icd_version = data.get("icd_version") or disease.icd_version
+        if data.get("icd_year"):
+            disease.icd_year = data["icd_year"]
+        disease.symptoms = data.get("symptoms") or disease.symptoms
+        disease.treatment = data.get("treatment") or disease.treatment
+        disease.prevention = data.get("prevention") or disease.prevention
+        disease.complications = data.get("complications") or disease.complications
+        if "active" in data and data["active"] is not None:
+            disease.active = data["active"]
+        if "is_longterm" in data and data["is_longterm"] is not None:
+            disease.is_longterm = data["is_longterm"]
+        disease.publish_status = "published"
+        disease.last_seen_at = datetime.utcnow()
+        db.session.commit()
+        return {"action": action, "code": code}
+
+    @staticmethod
+    def _upsert_ald(data):
+        from models import AldRef
+        from extensions import db
+        from datetime import datetime
+
+        code = (data.get("code") or "").strip()
+        if not code:
+            return {"error": "Missing required field: code"}
+
+        ald = AldRef.query.filter_by(code=code).first()
+        action = "updated"
+        if not ald:
+            ald = AldRef(code=code, name=data.get("name") or code)
+            db.session.add(ald)
+            action = "created"
+
+        ald.name = data.get("name") or ald.name
+        if "active" in data and data["active"] is not None:
+            ald.active = data["active"]
+        if "is_longterm" in data and data["is_longterm"] is not None:
+            ald.is_longterm = data["is_longterm"]
+        ald.disease_code = data.get("disease_code") or ald.disease_code
+        ald.publish_status = "published"
+        ald.last_seen_at = datetime.utcnow()
+        db.session.commit()
+        return {"action": action, "code": code}

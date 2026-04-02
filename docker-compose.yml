@@ -107,8 +107,6 @@ services:
   refamu-web:
     build:
       context: ./web
-      platforms:
-        - linux/amd64
       args:
         NEXT_PUBLIC_API_URL: http://refamu-proxy:5001
     image: liksoft/refamu-web:latest

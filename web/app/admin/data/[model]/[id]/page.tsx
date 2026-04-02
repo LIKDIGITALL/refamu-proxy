@@ -4,6 +4,8 @@ import { useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import {
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   Save,
   CheckCircle2,
   XCircle,
@@ -15,6 +17,7 @@ import {
 import { getModelConfig } from '@/lib/admin-model-registry';
 import {
   adminGet,
+  adminGetNeighbors,
   adminUpdate,
   adminDelete,
   adminPublish,
@@ -533,6 +536,7 @@ export default function AdminDataDetailPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [neighbors, setNeighbors] = useState<{ prev_id: number | null; next_id: number | null }>({ prev_id: null, next_id: null });
 
   // Confirm dialog
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -542,8 +546,12 @@ export default function AdminDataDetailPage() {
     if (!config) return;
     setLoading(true);
     try {
-      const data = await adminGet(modelSlug, itemId);
+      const [data, nb] = await Promise.all([
+        adminGet(modelSlug, itemId),
+        adminGetNeighbors(modelSlug, itemId).catch(() => ({ prev_id: null, next_id: null })),
+      ]);
       setItem(data);
+      setNeighbors(nb);
       // Populate form values
       const v: Record<string, unknown> = {};
       config.formFields.forEach((f) => {
@@ -694,6 +702,29 @@ export default function AdminDataDetailPage() {
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
+
+        {/* Prev / Next navigation */}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            title="Précédent"
+            disabled={!neighbors.prev_id}
+            onClick={() => neighbors.prev_id && router.push(`/admin/data/${modelSlug}/${neighbors.prev_id}`)}
+            className="p-2 rounded-lg hover:bg-gray-100 text-gray-500 disabled:opacity-30 disabled:cursor-not-allowed"
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            title="Suivant"
+            disabled={!neighbors.next_id}
+            onClick={() => neighbors.next_id && router.push(`/admin/data/${modelSlug}/${neighbors.next_id}`)}
+            className="p-2 rounded-lg hover:bg-gray-100 text-gray-500 disabled:opacity-30 disabled:cursor-not-allowed"
+          >
+            <ChevronRight className="w-5 h-5" />
+          </button>
+        </div>
+
         <div className="flex-1 min-w-0">
           <h1 className="text-xl font-bold text-gray-900 truncate">
             {config.label} #{itemId}

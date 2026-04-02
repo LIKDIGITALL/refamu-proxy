@@ -1287,9 +1287,83 @@ class ExcelParser:
 
         return results
 
+    # Mapping colonnes Excel produits → champs internes
+    PRODUIT_COL_MAPPING = {
+        'code produit': ('code_produit', 'str'),
+        'nom du médicament': ('nom_medicament', 'str'),
+        'nom du medicament': ('nom_medicament', 'str'),
+        'classe pharmacothérapeutique': ('classe_pharmacotherapeutique', 'str'),
+        'classe pharmacotherapeutique': ('classe_pharmacotherapeutique', 'str'),
+        'dci': ('dci', 'str'),
+        'forme pharmaceutique': ('forme', 'str'),
+        'forme': ('forme', 'str'),
+        'dosage': ('dosage', 'str'),
+        'quantité de présentation': ('quantite', 'int'),
+        'quantite de presentation': ('quantite', 'int'),
+        'quantité': ('quantite', 'int'),
+        'quantite': ('quantite', 'int'),
+        'qte': ('quantite', 'int'),
+        'unité de présentation': ('unite', 'str'),
+        'unite de presentation': ('unite', 'str'),
+        'unité': ('unite', 'str'),
+        'unite': ('unite', 'str'),
+        "type d'emballage": ('emballage', 'str'),
+        'emballage': ('emballage', 'str'),
+        'conditionnement': ('emballage', 'str'),
+        'type de médicament': ('type_produit', 'type'),
+        'type de medicament': ('type_produit', 'type'),
+        'type': ('type_produit', 'type'),
+        'prix public': ('prix_public', 'decimal'),
+        'pbr': ('base_remboursement', 'decimal'),
+        'base de remboursement': ('base_remboursement', 'decimal'),
+        'taux': ('taux_remboursement', 'taux'),
+        'statut': ('statut_remboursement', 'statut'),
+    }
+
+    def _resolve_produit_col(self, col_name: str) -> Optional[tuple]:
+        """Résout le mapping d'une colonne produit par nom exact"""
+        col_lower = col_name.lower().strip()
+        if col_lower in self.PRODUIT_COL_MAPPING:
+            return self.PRODUIT_COL_MAPPING[col_lower]
+        return None
+
+    def _parse_produit_value(self, value: Any, parse_type: str) -> Any:
+        """Parse une valeur selon le type attendu"""
+        if parse_type == 'str':
+            return self.clean_value(value)
+        elif parse_type == 'int':
+            return self.parse_int(value)
+        elif parse_type == 'decimal':
+            return self.parse_decimal(value)
+        elif parse_type == 'taux':
+            return self.normalize_taux(self.parse_decimal(value))
+        elif parse_type == 'type':
+            tp = self.clean_value(value)
+            if tp and isinstance(tp, str) and tp.upper() in ['GENERIQUE', 'PRINCEPS', 'G', 'P']:
+                return 'GENERIQUE' if tp.upper() in ['GENERIQUE', 'G'] else 'PRINCEPS'
+            return None
+        elif parse_type == 'statut':
+            raw = self.clean_value(value)
+            if raw and isinstance(raw, str):
+                s = raw.strip().upper()
+                if s in ('R', 'REMBOURSABLE'):
+                    return 'R'
+                elif s in ('E', 'EP', 'ENTENTE PREALABLE', 'ENTENTE PRÉALABLE'):
+                    return 'EP'
+                elif s == 'TPC':
+                    return 'TPC'
+                return raw.strip()
+            return None
+        return value
+
     def parse_produits_sante(self, file_path: str) -> List[Dict[str, Any]]:
         """
-        Parse le fichier des produits de santé remboursables
+        Parse le fichier des produits de santé remboursables.
+
+        Colonnes attendues:
+        Code produit, Nom du médicament, Classe pharmacothérapeutique, DCI,
+        Forme pharmaceutique, Dosage, Quantité de présentation, Unité de présentation,
+        Type d'emballage, Type de médicament, Prix public, PBR, Taux, Statut
         """
         logger.info(f"Parsing fichier produits santé: {file_path}")
         results = []
@@ -1301,90 +1375,48 @@ class ExcelParser:
                 logger.warning(f"Erreur lecture avec cellules fusionnées: {e}, utilisation de pandas standard")
                 df = pd.read_excel(file_path)
 
-            logger.info(f"Colonnes trouvées: {df.columns.tolist()}")
-
             # Normaliser les colonnes
             df.columns = df.columns.str.strip()
+            logger.info(f"Colonnes trouvées: {df.columns.tolist()}")
+
+            # Résoudre le mapping colonne → (champ, type) une seule fois
+            col_mappings = {}
+            unmapped = []
+            for col in df.columns:
+                mapping = self._resolve_produit_col(col)
+                if mapping:
+                    col_mappings[col] = mapping
+                else:
+                    unmapped.append(col)
+
+            if unmapped:
+                logger.warning(f"Colonnes non mappées: {unmapped}")
+
+            mapped_fields = {m[0] for m in col_mappings.values()}
+            logger.info(f"Champs mappés: {sorted(mapped_fields)}")
 
             for idx, row in df.iterrows():
-                code_produit = None
-                nom = None
-                dci = None
-                classe = None
-                forme = None
-                dosage = None
-                quantite = None
-                unite = None
-                emballage = None
-                type_produit = None
-                prix_public = None
-                base_remb = None
-                taux = None
-                statut = None
-
-                for col in df.columns:
+                item = {}
+                for col, (field, parse_type) in col_mappings.items():
                     val = row.get(col)
-                    col_lower = col.lower()
+                    item[field] = self._parse_produit_value(val, parse_type)
 
-                    if 'code' in col_lower and 'produit' in col_lower:
-                        code_produit = self.clean_value(val)
-                    elif 'nom' in col_lower or 'medicament' in col_lower or 'produit' in col_lower:
-                        nom = self.clean_value(val)
-                    elif 'dci' in col_lower or 'denomination' in col_lower:
-                        dci = self.clean_value(val)
-                    elif 'classe' in col_lower or 'pharmacotherapeutique' in col_lower:
-                        classe = self.clean_value(val)
-                    elif 'forme' in col_lower:
-                        forme = self.clean_value(val)
-                    elif 'dosage' in col_lower:
-                        dosage = self.clean_value(val)
-                    elif 'quantite' in col_lower or 'qte' in col_lower:
-                        quantite = self.parse_int(val)
-                    elif 'unite' in col_lower:
-                        unite = self.clean_value(val)
-                    elif 'emballage' in col_lower or 'conditionnement' in col_lower:
-                        emballage = self.clean_value(val)
-                    elif 'type' in col_lower and ('generique' in col_lower or 'princeps' in col_lower):
-                        type_produit = self.clean_value(val)
-                    elif 'type' in col_lower:
-                        tp = self.clean_value(val)
-                        if tp and isinstance(tp, str) and tp.upper() in ['GENERIQUE', 'PRINCEPS', 'G', 'P']:
-                            type_produit = 'GENERIQUE' if tp.upper() in ['GENERIQUE', 'G'] else 'PRINCEPS'
-                    elif 'prix' in col_lower and 'public' in col_lower:
-                        prix_public = self.parse_decimal(val)
-                    elif 'base' in col_lower or 'remboursement' in col_lower:
-                        base_remb = self.parse_decimal(val)
-                    elif 'taux' in col_lower:
-                        taux = self.parse_decimal(val)
-                    elif 'statut' in col_lower:
-                        raw = self.clean_value(val)
-                        if raw and isinstance(raw, str):
-                            s = raw.strip().upper()
-                            if s in ('R', 'REMBOURSABLE'):
-                                statut = 'R'
-                            elif s in ('E', 'EP', 'ENTENTE PREALABLE', 'ENTENTE PRÉALABLE'):
-                                statut = 'EP'
-                            elif s == 'TPC':
-                                statut = 'TPC'
-                            else:
-                                statut = raw.strip()
-
-                if nom:
+                if item.get('nom_medicament'):
                     results.append({
-                        'code_produit': code_produit,
-                        'nom_medicament': nom,
-                        'dci': dci,
-                        'classe_pharmacotherapeutique': classe,
-                        'forme': forme,
-                        'dosage': dosage,
-                        'quantite': quantite,
-                        'unite': unite,
-                        'emballage': emballage,
-                        'type_produit': type_produit,
-                        'prix_public': prix_public,
-                        'base_remboursement': base_remb,
-                        'taux_remboursement': taux,
-                        'statut_remboursement': statut
+                        'code_produit': item.get('code_produit'),
+                        'nom_medicament': item['nom_medicament'],
+                        'dci': item.get('dci'),
+                        'classe_pharmacotherapeutique': item.get('classe_pharmacotherapeutique'),
+                        'forme': item.get('forme'),
+                        'dosage': item.get('dosage'),
+                        'quantite': item.get('quantite'),
+                        'unite': item.get('unite'),
+                        'emballage': item.get('emballage'),
+                        'type_produit': item.get('type_produit'),
+                        'prix_public': item.get('prix_public'),
+                        'base_remboursement': item.get('base_remboursement'),
+                        'taux_remboursement': item.get('taux_remboursement'),
+                        'statut_remboursement': item.get('statut_remboursement'),
                     })
 
             logger.info(f"Parsed {len(results)} produits de santé")

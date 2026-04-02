@@ -2,6 +2,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from typing import Dict, Any, List, Optional
 from datetime import date
+from decimal import Decimal
 import logging
 
 from extensions import db
@@ -910,18 +911,33 @@ class ImportService:
         clean = re.sub(r'_+', '_', clean)
         return clean[:50].strip('_')
 
+    @staticmethod
+    def _to_decimal(val) -> Optional[Decimal]:
+        """Convert a value to Decimal for consistent DB comparison"""
+        if val is None:
+            return None
+        if isinstance(val, Decimal):
+            return val
+        return Decimal(str(val))
+
+    @staticmethod
+    def _decimal_eq(a, b) -> bool:
+        """Compare two values as Decimal (handles None, float, Decimal)"""
+        if a is None and b is None:
+            return True
+        if a is None or b is None:
+            return False
+        return Decimal(str(a)) == Decimal(str(b))
+
     def create_or_update_produit_with_price_history(
         self, produit_data: Dict[str, Any], existing: Optional[TnsProduitSante] = None
     ) -> TnsProduitSante:
         """Crée ou met à jour un produit de santé avec son historique de prix"""
-        base_remb = produit_data.get('base_remboursement')
-        prix_public = produit_data.get('prix_public')
-
-        if base_remb is None and prix_public is not None:
-            base_remb = prix_public
+        base_remb = self._to_decimal(produit_data.get('base_remboursement'))
+        prix_public = self._to_decimal(produit_data.get('prix_public'))
+        taux = self._to_decimal(produit_data.get('taux_remboursement'))
 
         if existing:
-            # Mettre à jour le produit existant
             existing.nom_medicament = produit_data['nom_medicament']
             existing.dci = produit_data.get('dci')
             existing.classe_pharmacotherapeutique = produit_data.get('classe_pharmacotherapeutique')
@@ -933,10 +949,11 @@ class ImportService:
             existing.type_produit = produit_data.get('type_produit')
             existing.prix_public = prix_public
             existing.base_remboursement = base_remb
-            existing.taux_remboursement = produit_data.get('taux_remboursement')
+            existing.taux_remboursement = taux
             existing.statut_remboursement = produit_data.get('statut_remboursement')
             self.db.flush()
             produit = existing
+            logger.debug(f"Produit {existing.code_produit} mis à jour: prix_public={prix_public}, base_remb={base_remb}, taux={taux}")
         else:
             produit = TnsProduitSante(
                 code_produit=produit_data.get('code_produit'),
@@ -951,23 +968,50 @@ class ImportService:
                 type_produit=produit_data.get('type_produit'),
                 prix_public=prix_public,
                 base_remboursement=base_remb,
-                taux_remboursement=produit_data.get('taux_remboursement'),
+                taux_remboursement=taux,
                 statut_remboursement=produit_data.get('statut_remboursement')
             )
             self.db.add(produit)
             self.db.flush()
+            logger.debug(f"Produit {produit.code_produit} créé: prix_public={prix_public}, base_remb={base_remb}, taux={taux}")
 
-        # Créer l'historique de prix initial si pas encore existant
-        if base_remb is not None:
-            existing_hist = self.db.query(TnsHistoriquePrixProduit).filter(
-                TnsHistoriquePrixProduit.produit_id == produit.id
+        # Gérer l'historique de prix
+        if base_remb is not None or prix_public is not None:
+            current_hist = self.db.query(TnsHistoriquePrixProduit).filter(
+                TnsHistoriquePrixProduit.produit_id == produit.id,
+                TnsHistoriquePrixProduit.date_fin.is_(None)
             ).first()
-            if not existing_hist:
+
+            if current_hist:
+                prix_changed = (
+                    not self._decimal_eq(current_hist.prix_public, prix_public)
+                    or not self._decimal_eq(current_hist.base_remboursement, base_remb)
+                    or not self._decimal_eq(current_hist.taux_remboursement, taux)
+                )
+                if prix_changed:
+                    logger.info(
+                        f"Prix changé pour produit {produit.code_produit}: "
+                        f"prix_public {current_hist.prix_public}->{prix_public}, "
+                        f"base_remb {current_hist.base_remboursement}->{base_remb}, "
+                        f"taux {current_hist.taux_remboursement}->{taux}"
+                    )
+                    current_hist.date_fin = date.today()
+                    historique = TnsHistoriquePrixProduit(
+                        produit_id=produit.id,
+                        prix_public=prix_public,
+                        base_remboursement=base_remb,
+                        taux_remboursement=taux,
+                        date_debut=date.today(),
+                        motif_changement="Mise à jour import",
+                        created_by="system"
+                    )
+                    self.db.add(historique)
+            else:
                 historique = TnsHistoriquePrixProduit(
                     produit_id=produit.id,
                     prix_public=prix_public,
                     base_remboursement=base_remb,
-                    taux_remboursement=produit_data.get('taux_remboursement'),
+                    taux_remboursement=taux,
                     date_debut=date.today(),
                     motif_changement="Import initial",
                     created_by="system"

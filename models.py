@@ -255,7 +255,7 @@ class Patient(db.Model):
     __tablename__ = "patients"
 
     id = db.Column(db.Integer, primary_key=True)
-    amu_number = db.Column(db.String(20), unique=True, nullable=False, index=True)
+    amu_number = db.Column(db.String(100), unique=True, nullable=False, index=True)
     first_name = db.Column(db.String(200))
     last_name = db.Column(db.String(200))
     full_name = db.Column(db.String(500))

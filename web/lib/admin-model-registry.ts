@@ -5,7 +5,7 @@
 export interface ColumnDef {
   key: string;
   label: string;
-  type?: 'text' | 'number' | 'boolean' | 'date';
+  type?: 'text' | 'number' | 'boolean' | 'date' | 'currency' | 'percent';
 }
 
 export interface FormFieldDef {
@@ -42,6 +42,8 @@ export interface ModelConfig {
   categoryLabel?: string;
   /** Whether deletion is allowed (default: true) */
   canDelete?: boolean;
+  /** Hide the ID column in the list table (default: false) */
+  hideId?: boolean;
 }
 
 export const MODEL_REGISTRY: Record<string, ModelConfig> = {
@@ -322,12 +324,15 @@ export const MODEL_REGISTRY: Record<string, ModelConfig> = {
     label: 'Produit TNS',
     labelPlural: 'Produits TNS',
     group: 'tns',
+    hideId: true,
     columns: [
       { key: 'code_produit', label: 'Code' },
       { key: 'nom_medicament', label: 'Nom' },
       { key: 'dci', label: 'DCI' },
       { key: 'forme', label: 'Forme' },
-      { key: 'actif', label: 'Actif', type: 'boolean' },
+      { key: 'prix_public', label: 'Prix public', type: 'currency' },
+      { key: 'base_remboursement', label: 'PBR', type: 'currency' },
+      { key: 'taux_remboursement', label: 'Taux', type: 'percent' },
       { key: 'publish_status', label: 'Publication' },
     ],
     formFields: [

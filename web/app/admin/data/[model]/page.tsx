@@ -221,7 +221,7 @@ export default function AdminDataModelPage() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-gray-200 bg-gray-50">
-                <th className="text-left px-4 py-3 font-medium text-gray-600 w-12">ID</th>
+                {!config.hideId && <th className="text-left px-4 py-3 font-medium text-gray-600 w-12">ID</th>}
                 {config.columns.map((col) => (
                   <th key={col.key} className="text-left px-4 py-3 font-medium text-gray-600">
                     {col.label}
@@ -233,13 +233,13 @@ export default function AdminDataModelPage() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={config.columns.length + 2} className="text-center py-8 text-gray-400">
+                  <td colSpan={config.columns.length + (config.hideId ? 1 : 2)} className="text-center py-8 text-gray-400">
                     Chargement...
                   </td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={config.columns.length + 2} className="text-center py-8">
+                  <td colSpan={config.columns.length + (config.hideId ? 1 : 2)} className="text-center py-8">
                     <FolderOpen className="w-10 h-10 text-gray-300 mx-auto mb-2" />
                     <p className="text-gray-400">Aucun enregistrement trouvé</p>
                   </td>
@@ -251,7 +251,7 @@ export default function AdminDataModelPage() {
                     onClick={() => router.push(`/admin/data/${modelSlug}/${item.id}`)}
                     className="border-b border-gray-100 hover:bg-gray-50 transition-colors cursor-pointer"
                   >
-                    <td className="px-4 py-3 text-gray-500">{item.id as number}</td>
+                    {!config.hideId && <td className="px-4 py-3 text-gray-500">{item.id as number}</td>}
                     {config.columns.map((col) => (
                       <td key={col.key} className="px-4 py-3 text-gray-900">
                         {col.key === 'publish_status' ? (
@@ -262,6 +262,18 @@ export default function AdminDataModelPage() {
                           ) : (
                             <span className="text-gray-400">Non</span>
                           )
+                        ) : col.type === 'currency' ? (
+                          <span className="text-right block font-medium tabular-nums">
+                            {item[col.key] != null
+                              ? `${Number(item[col.key]).toLocaleString('fr-FR')} F`
+                              : '-'}
+                          </span>
+                        ) : col.type === 'percent' ? (
+                          <span className="text-right block tabular-nums">
+                            {item[col.key] != null
+                              ? `${Number(item[col.key])}%`
+                              : '-'}
+                          </span>
                         ) : col.type === 'number' ? (
                           <span>
                             {item[col.key] != null
