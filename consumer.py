@@ -69,14 +69,50 @@ def prices_match(tarif_row, db_tarif):
 
 
 # ---------------------------------------------------------------------------
+# Subscriber notification
+# ---------------------------------------------------------------------------
+
+def _notify_change(entity_type: str, action: str, code: str):
+    """Notify subscribers of a single record create/update via the publisher service."""
+    try:
+        import requests as http_requests
+        publisher_url = os.getenv("PUBLISHER_URL", "http://localhost:8080")
+        api_key = os.getenv("API_KEY", "")
+        resp = http_requests.post(
+            f"{publisher_url}/publish/notify",
+            json={
+                "event_type": "data_change",
+                "action": action,
+                "model": entity_type,
+                "record_id": 0,
+                "data": {"code": code, "source": "consumer"},
+            },
+            headers={"X-API-Key": api_key},
+            timeout=5,
+        )
+        if resp.status_code != 200:
+            logger.warning(
+                f"[notify] {entity_type}.{action}({code}) failed: status={resp.status_code}"
+            )
+    except Exception as e:
+        logger.warning(f"[notify] {entity_type}.{action}({code}) error: {e}")
+
+
+def _notify_batch(entity_type: str, changes: list):
+    """Notify subscribers for a list of (action, code) tuples."""
+    for action, code in changes:
+        _notify_change(entity_type, action, code)
+
+
+# ---------------------------------------------------------------------------
 # Upsert logic
 # ---------------------------------------------------------------------------
 
 def upsert_acte(details: dict):
-    """Upsert an acte médical and its tarifs."""
+    """Upsert an acte médical and its tarifs. Returns (action, code) or None."""
     code = details.get("id", "").strip()
     if not code:
-        return
+        return None
 
     info = details.get("info", {})
 
@@ -94,6 +130,7 @@ def upsert_acte(details: dict):
         else:
             acte.extra_info = info
         acte.last_seen_at = datetime.utcnow()
+        action = "update"
     else:
         acte = ActeMedical(
             code=code,
@@ -105,16 +142,18 @@ def upsert_acte(details: dict):
             extra_info=info,
         )
         db.session.add(acte)
+        action = "create"
 
     # Handle tarifs (SCD Type 2)
     _upsert_tarifs("acte", code, details.get("tarifs", []))
+    return (action, code)
 
 
 def upsert_medicament(details: dict):
-    """Upsert a produit pharmaceutique and its tarifs."""
+    """Upsert a produit pharmaceutique and its tarifs. Returns (action, code) or None."""
     code = details.get("id", "").strip()
     if not code:
-        return
+        return None
 
     info = details.get("info", {})
 
@@ -134,6 +173,7 @@ def upsert_medicament(details: dict):
         else:
             prod.extra_info = info
         prod.last_seen_at = datetime.utcnow()
+        action = "update"
     else:
         prod = ProduitPharmaceutique(
             code=code,
@@ -149,9 +189,11 @@ def upsert_medicament(details: dict):
             extra_info=info,
         )
         db.session.add(prod)
+        action = "create"
 
     # Handle tarifs — medicaments have no type_prestataire
     _upsert_tarifs("medicament", code, details.get("tarifs", []))
+    return (action, code)
 
 
 def _upsert_tarifs(entity_type: str, entity_code: str, tarifs: list):
@@ -280,6 +322,9 @@ def process_batch(fetcher: PrestaPlusFetcher, module: str, batch_size: int):
 
     processed = 0
     upserted_disease_codes = []
+    changes = []  # list of (action, code) for notification
+    entity_map = {"actes": "actes", "medicaments": "produits", "pathologies": "diseases"}
+
     for item in batch:
         item_id = item.get("detail_id") or item.get("code", "")
         if not item_id:
@@ -292,16 +337,19 @@ def process_batch(fetcher: PrestaPlusFetcher, module: str, batch_size: int):
             continue
 
         try:
+            result = None
             if module == "actes":
-                upsert_acte(details)
+                result = upsert_acte(details)
             elif module == "medicaments":
-                upsert_medicament(details)
+                result = upsert_medicament(details)
             elif module == "pathologies":
-                upsert_pathologie(details, item)
+                result = upsert_pathologie(details, item)
                 code = details.get("id", "").strip()
                 if code:
                     upserted_disease_codes.append(code)
 
+            if result:
+                changes.append(result)
             processed += 1
             state.total_processed += 1
         except Exception:
@@ -309,6 +357,10 @@ def process_batch(fetcher: PrestaPlusFetcher, module: str, batch_size: int):
             logger.exception(f"[{module}] Error upserting {item_id}")
 
     db.session.commit()
+
+    # Notify subscribers for each create/update
+    if changes:
+        _notify_batch(entity_map.get(module, module), changes)
 
     # Publish upserted diseases to bridge
     if upserted_disease_codes:
@@ -326,14 +378,10 @@ def process_batch(fetcher: PrestaPlusFetcher, module: str, batch_size: int):
 
 
 def upsert_pathologie(details: dict, list_item: dict = None):
-    """Upsert a disease (pathologie) from PrestaPlus data.
-
-    The details page may have empty info for pathologies, so we fall back
-    to the list item data which contains libelle, chapitre, categorie.
-    """
+    """Upsert a disease (pathologie) from PrestaPlus data. Returns (action, code) or None."""
     code = details.get("id", "").strip()
     if not code:
-        return
+        return None
 
     info = details.get("info", {})
     li = list_item or {}
@@ -352,6 +400,7 @@ def upsert_pathologie(details: dict, list_item: dict = None):
         disease.description = chapitre or disease.description
         disease.extra_info = merged_info
         disease.last_seen_at = datetime.utcnow()
+        action = "update"
     else:
         disease = Disease(
             code=code,
@@ -360,13 +409,15 @@ def upsert_pathologie(details: dict, list_item: dict = None):
             extra_info=merged_info,
         )
         db.session.add(disease)
+        action = "create"
+    return (action, code)
 
 
 def upsert_prestataire(data: dict):
-    """Upsert a prestataire conventionné."""
+    """Upsert a prestataire conventionné. Returns (action, code) or None."""
     code = (data.get("code") or "").strip()
     if not code:
-        return
+        return None
 
     prest = Prestataire.query.filter_by(code=code).first()
     if prest:
@@ -396,6 +447,7 @@ def upsert_prestataire(data: dict):
         else:
             prest.extra_info = data
         prest.last_seen_at = datetime.utcnow()
+        action = "update"
     else:
         prest = Prestataire(
             code=code,
@@ -420,6 +472,8 @@ def upsert_prestataire(data: dict):
             extra_info=data,
         )
         db.session.add(prest)
+        action = "create"
+    return (action, code)
 
 
 def process_prestataires():
@@ -436,15 +490,23 @@ def process_prestataires():
     logger.info(f"[prestataires] Parsed {len(all_items)} prestataires from page")
 
     processed = 0
+    changes = []
     for item in all_items:
         try:
-            upsert_prestataire(item)
+            result = upsert_prestataire(item)
+            if result:
+                changes.append(result)
             processed += 1
         except Exception:
             db.session.rollback()
             logger.exception(f"[prestataires] Error upserting {item.get('code', '?')}")
 
     db.session.commit()
+
+    # Notify subscribers for each create/update
+    if changes:
+        _notify_batch("prestataires", changes)
+
     logger.info(f"[prestataires] Done: {processed}/{len(all_items)} prestataires upserted")
     return processed
 
@@ -468,8 +530,9 @@ def process_icd(icd_version: str = "both"):
             updated_icd10 = result_icd10.get('updated', 0)
             logger.info(f"[icd] ICD-10 done: {imported_icd10} imported, {updated_icd10} updated")
 
-            # Publish to bridge if any diseases were imported/updated
+            # Publish to bridge + notify subscribers
             if imported_icd10 > 0 or updated_icd10 > 0:
+                _notify_change("diseases", "create" if imported_icd10 > 0 else "update", "icd10-batch")
                 from models import Disease
                 diseases = Disease.query.filter_by(icd_version='icd10').limit(1000).all()
                 if diseases:
@@ -489,8 +552,9 @@ def process_icd(icd_version: str = "both"):
             updated_icd11 = result_icd11.get('updated', 0)
             logger.info(f"[icd] ICD-11 done: {imported_icd11} imported, {updated_icd11} updated")
 
-            # Publish to bridge if any diseases were imported/updated
+            # Publish to bridge + notify subscribers
             if imported_icd11 > 0 or updated_icd11 > 0:
+                _notify_change("diseases", "create" if imported_icd11 > 0 else "update", "icd11-batch")
                 from models import Disease
                 diseases = Disease.query.filter_by(icd_version='icd11').limit(1000).all()
                 if diseases:
@@ -535,8 +599,9 @@ def process_ald():
         updated = result.get('updated', 0)
         logger.info(f"[ald] Import done: {imported} imported, {updated} updated")
 
-        # Publish to bridge if any ALDs were imported/updated
+        # Notify subscribers + publish to bridge
         if imported > 0 or updated > 0:
+            _notify_change("ald", "create" if imported > 0 else "update", "ald-batch")
             from models import AldRef
             alds = AldRef.query.limit(500).all()
             if alds:
@@ -556,7 +621,7 @@ def process_ald():
 
 def run_consumer():
     """Main consumer loop."""
-    global _last_icd_sync, _last_ald_sync
+    global _last_icd_sync, _last_ald_sync, _last_patient_cardamu_sync
     app = create_app()
     interval = Config.CONSUMER_INTERVAL_SECONDS
     batch_size = Config.CONSUMER_BATCH_SIZE
@@ -580,7 +645,7 @@ def run_consumer():
                 logger.exception("Unexpected error processing prestataires")
 
             # ICD: run once per day (not every cycle)
-            global _last_icd_sync, _last_ald_sync
+            global _last_icd_sync, _last_ald_sync, _last_patient_cardamu_sync
             from datetime import datetime, timedelta
             now = datetime.utcnow()
             if _last_icd_sync is None or (now - _last_icd_sync) > timedelta(hours=Config.ICD_SYNC_INTERVAL_HOURS):

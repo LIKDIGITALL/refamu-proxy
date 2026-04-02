@@ -113,7 +113,7 @@ def parse_ald_entry(entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             "name": name.strip(),
             "active": True,
             "is_longterm": True,
-            "disease_code": entry.get("disease_code", ""),
+            "disease_code": entry.get("disease_code") or None,
             "extra_info": {
                 "source": "default",
                 "imported_at": datetime.utcnow().isoformat(),
@@ -151,7 +151,7 @@ def import_ald(db_session, dry_run: bool = False) -> Dict[str, Any]:
                 if not dry_run:
                     existing.name = parsed["name"]
                     existing.is_longterm = parsed["is_longterm"]
-                    existing.disease_code = parsed.get("disease_code", "")
+                    existing.disease_code = parsed.get("disease_code") or None
                     existing.last_seen_at = datetime.utcnow()
                     if not existing.extra_info:
                         existing.extra_info = parsed.get("extra_info", {})
