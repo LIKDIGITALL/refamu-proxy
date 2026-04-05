@@ -1,7 +1,7 @@
 'use client';
 
 import { ReactNode, useState, useEffect } from 'react';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
   Home,
@@ -15,6 +15,7 @@ import {
   Building2,
   UserCheck,
   HeartPulse,
+  Users,
 } from 'lucide-react';
 import { ModeProvider, PrestaProvider, usePresta, useMode } from './context';
 import { getGlobalTypesPrestataire, getStats } from '@/lib/api';
@@ -32,6 +33,7 @@ const cnssNavItems = [
   { href: '/prestataires', label: 'Prestataires', icon: Building2 },
   { href: '/prescripteurs', label: 'Prescripteurs', icon: UserCheck },
   { href: '/pathologies', label: 'Pathologies', icon: HeartPulse },
+  { href: '/patients?regime=cnss', label: 'Patients', icon: Users },
   { href: '/outils', label: 'Outils', icon: Wrench },
 ];
 
@@ -40,6 +42,7 @@ const tnsNavItems = [
   { href: '/tns/actes', label: 'Actes Médicaux', icon: Stethoscope },
   { href: '/tns/produits', label: 'Produits', icon: Pill },
   { href: '/tns/hospitalisation', label: 'Hospitalisation', icon: BedDouble },
+  { href: '/patients?regime=tns', label: 'Patients', icon: Users },
   { href: '/tns/outils', label: 'Outils', icon: Wrench },
 ];
 
@@ -256,6 +259,7 @@ function ModeToggle() {
 
 function LayoutInner({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const { mode, setMode } = useMode();
   const { globalPrestataire, setGlobalPrestataire } = usePresta();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -265,16 +269,17 @@ function LayoutInner({ children }: { children: ReactNode }) {
   const isAdmin = pathname.startsWith('/admin');
   const isTns = mode === 'tns';
 
-  // Auto-detect mode from URL
+  // Auto-detect mode from URL (path or ?regime= query param)
   useEffect(() => {
     if (isAdmin) return;
-    const shouldBeTns = pathname.startsWith('/tns');
+    const regimeParam = searchParams.get('regime');
+    const shouldBeTns = pathname.startsWith('/tns') || regimeParam === 'tns';
     if (shouldBeTns && mode !== 'tns') {
       setMode('tns');
     } else if (!shouldBeTns && mode !== 'cnss') {
       setMode('cnss');
     }
-  }, [pathname, mode, setMode, isAdmin]);
+  }, [pathname, searchParams, mode, setMode, isAdmin]);
 
   // Load prestataire types (CNSS only)
   useEffect(() => {

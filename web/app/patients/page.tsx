@@ -1,0 +1,679 @@
+'use client';
+
+import { useState, useEffect, useCallback, Suspense } from 'react';
+import { useSearchParams } from 'next/navigation';
+import {
+  Search,
+  Loader2,
+  RotateCcw,
+  ChevronLeft,
+  ChevronRight,
+  Users,
+  X,
+  CheckCircle2,
+  XCircle,
+  User,
+  Phone,
+  Mail,
+  BarChart3,
+} from 'lucide-react';
+import { getPatients, getPatientsCardTypes, getPatientsStats } from '@/lib/api';
+import { useMode } from '../context';
+import type { PaginatedResponse } from '../types';
+
+/* ------------------------------------------------------------------ */
+/* Types                                                               */
+/* ------------------------------------------------------------------ */
+
+interface Patient {
+  id: number;
+  amu_number: string;
+  first_name: string;
+  last_name: string;
+  full_name: string | null;
+  birth_date: string | null;
+  birth_place: string | null;
+  sex: string | null;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  regime: string;
+  is_tns: boolean;
+  card_number: string | null;
+  card_type: string | null;
+  insurance_number: string | null;
+  employer_number: string | null;
+  employer_name: string | null;
+  main_insured_name: string | null;
+  main_insured_card_number: string | null;
+  relation: string | null;
+  active: boolean;
+  is_deceased: boolean;
+  is_compliant: boolean;
+}
+
+/* ------------------------------------------------------------------ */
+/* Card Type Badge                                                     */
+/* ------------------------------------------------------------------ */
+
+function CardTypeBadge({ type }: { type: string | null }) {
+  if (!type) return <span className="text-gray-400">-</span>;
+  const map: Record<string, { label: string; cls: string }> = {
+    P: { label: 'Principal', cls: 'bg-blue-50 text-blue-700' },
+    A: { label: 'Ayant droit', cls: 'bg-purple-50 text-purple-700' },
+    O: { label: 'Autre', cls: 'bg-gray-100 text-gray-600' },
+  };
+  const info = map[type] || { label: type, cls: 'bg-gray-100 text-gray-600' };
+  return (
+    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${info.cls}`}>
+      {info.label}
+    </span>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Detail Modal                                                        */
+/* ------------------------------------------------------------------ */
+
+function PatientDetailModal({
+  patient,
+  onClose,
+}: {
+  patient: Patient;
+  onClose: () => void;
+}) {
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [onClose]);
+
+  const isTns = patient.regime === 'tns';
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="fixed inset-0 bg-black/50" />
+      <div
+        className="relative bg-white rounded-2xl shadow-xl max-w-lg w-full max-h-[85vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="sticky top-0 bg-white border-b border-gray-200 px-6 py-4 rounded-t-2xl flex items-center justify-between">
+          <h3 className="text-lg font-bold text-gray-900 flex items-center gap-2">
+            <User className={isTns ? 'w-5 h-5 text-tns-600' : 'w-5 h-5 text-cnss-600'} />
+            {patient.last_name} {patient.first_name}
+          </h3>
+          <button type="button" title="Fermer" onClick={onClose} className="p-2 hover:bg-gray-100 rounded-lg text-gray-500">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="px-6 py-4 space-y-5">
+          {/* Photo + Identite */}
+          <div className="flex gap-4">
+            <div className={`w-20 h-24 rounded-lg border-2 ${isTns ? 'border-tns-200' : 'border-cnss-200'} ${patient.sex === 'F' ? 'bg-pink-50' : 'bg-blue-50'} flex items-center justify-center shrink-0`}>
+              {patient.sex === 'F' ? (
+                <svg className="w-10 h-10 text-pink-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="8" r="5" />
+                  <path d="M12 13v7" />
+                  <path d="M9 18h6" />
+                </svg>
+              ) : (
+                <svg className="w-10 h-10 text-blue-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="10" cy="14" r="5" />
+                  <path d="M19 5l-5.4 5.4" />
+                  <path d="M15 5h4v4" />
+                </svg>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-4 flex-1">
+              <div>
+                <p className="text-xs text-gray-500 uppercase font-medium">N AMU</p>
+                <p className={`text-sm font-mono font-medium ${isTns ? 'text-tns-600' : 'text-cnss-600'}`}>{patient.amu_number}</p>
+            </div>
+            <div>
+              <p className="text-xs text-gray-500 uppercase font-medium">Regime</p>
+              <p className="text-sm">
+                <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold ${isTns ? 'bg-tns-50 text-tns-700' : 'bg-cnss-50 text-cnss-700'}`}>
+                  {patient.regime.toUpperCase()}
+                </span>
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-gray-500 uppercase font-medium">Type carte</p>
+              <CardTypeBadge type={patient.card_type} />
+            </div>
+            <div>
+              <p className="text-xs text-gray-500 uppercase font-medium">Actif</p>
+              <p className="text-sm flex items-center gap-1">
+                {patient.active ? (
+                  <><CheckCircle2 className="w-4 h-4 text-green-500" /> <span className="text-green-700">Oui</span></>
+                ) : (
+                  <><XCircle className="w-4 h-4 text-red-500" /> <span className="text-red-700">Non</span></>
+                )}
+              </p>
+            </div>
+            </div>
+          </div>
+
+          {/* Etat civil */}
+          <div>
+            <p className="text-xs text-gray-400 uppercase font-semibold mb-2 tracking-wide">Etat civil</p>
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <p className="text-xs text-gray-500 uppercase font-medium">Sexe</p>
+                <p className="text-sm text-gray-900">{patient.sex || '-'}</p>
+              </div>
+              <div>
+                <p className="text-xs text-gray-500 uppercase font-medium">Date de naissance</p>
+                <p className="text-sm text-gray-900">{patient.birth_date || '-'}</p>
+              </div>
+              {patient.birth_place && (
+                <div className="col-span-2">
+                  <p className="text-xs text-gray-500 uppercase font-medium">Lieu de naissance</p>
+                  <p className="text-sm text-gray-900">{patient.birth_place}</p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Contact */}
+          {(patient.phone || patient.email || patient.address) && (
+            <div>
+              <p className="text-xs text-gray-400 uppercase font-semibold mb-2 tracking-wide">Contact</p>
+              <div className="grid grid-cols-2 gap-4">
+                {patient.phone && (
+                  <div>
+                    <p className="text-xs text-gray-500 uppercase font-medium">Telephone</p>
+                    <p className="text-sm flex items-center gap-1.5">
+                      <Phone className="w-3.5 h-3.5 text-green-600" />
+                      <a href={`tel:${patient.phone}`} className={isTns ? 'text-tns-600 hover:underline' : 'text-cnss-600 hover:underline'}>{patient.phone}</a>
+                    </p>
+                  </div>
+                )}
+                {patient.email && (
+                  <div>
+                    <p className="text-xs text-gray-500 uppercase font-medium">E-mail</p>
+                    <p className="text-sm flex items-center gap-1.5">
+                      <Mail className="w-3.5 h-3.5 text-blue-600" />
+                      <a href={`mailto:${patient.email}`} className={isTns ? 'text-tns-600 hover:underline' : 'text-cnss-600 hover:underline'}>{patient.email}</a>
+                    </p>
+                  </div>
+                )}
+                {patient.address && (
+                  <div className="col-span-2">
+                    <p className="text-xs text-gray-500 uppercase font-medium">Adresse</p>
+                    <p className="text-sm text-gray-900">{patient.address}</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Assurance */}
+          <div>
+            <p className="text-xs text-gray-400 uppercase font-semibold mb-2 tracking-wide">Assurance</p>
+            <div className="grid grid-cols-2 gap-4">
+              {patient.card_number && (
+                <div>
+                  <p className="text-xs text-gray-500 uppercase font-medium">N Carte</p>
+                  <p className="text-sm font-mono text-gray-900">{patient.card_number}</p>
+                </div>
+              )}
+              {patient.insurance_number && (
+                <div>
+                  <p className="text-xs text-gray-500 uppercase font-medium">N Assurance</p>
+                  <p className="text-sm font-mono text-gray-900">{patient.insurance_number}</p>
+                </div>
+              )}
+              {patient.employer_name && (
+                <div>
+                  <p className="text-xs text-gray-500 uppercase font-medium">Employeur</p>
+                  <p className="text-sm text-gray-900">{patient.employer_name}</p>
+                </div>
+              )}
+              {patient.employer_number && (
+                <div>
+                  <p className="text-xs text-gray-500 uppercase font-medium">N Employeur</p>
+                  <p className="text-sm font-mono text-gray-900">{patient.employer_number}</p>
+                </div>
+              )}
+              {patient.main_insured_name && (
+                <div>
+                  <p className="text-xs text-gray-500 uppercase font-medium">Assure principal</p>
+                  <p className="text-sm text-gray-900">{patient.main_insured_name}</p>
+                </div>
+              )}
+              {patient.relation && (
+                <div>
+                  <p className="text-xs text-gray-500 uppercase font-medium">Lien</p>
+                  <p className="text-sm text-gray-900">{patient.relation}</p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="px-6 py-4 border-t border-gray-200 flex justify-end">
+          <button type="button" onClick={onClose} className="px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 rounded-lg">
+            Fermer
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Stats Cards — loads async, never blocks the table                   */
+/* ------------------------------------------------------------------ */
+
+interface PatientStats {
+  total: number;
+  principaux: number;
+  ayants_droit: number;
+  by_sex: Record<string, number>;
+  by_age: Record<string, number>;
+}
+
+function StatCard({
+  label,
+  value,
+  sub,
+  accentClass,
+}: {
+  label: string;
+  value: number | null;
+  sub?: string;
+  accentClass: string;
+}) {
+  return (
+    <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
+      <p className="text-xs text-gray-500 uppercase font-medium mb-1">{label}</p>
+      {value === null ? (
+        <div className="flex items-center gap-2">
+          <Loader2 className={`w-4 h-4 animate-spin ${accentClass}`} />
+          <span className="text-sm text-gray-400">Chargement...</span>
+        </div>
+      ) : (
+        <>
+          <p className={`text-2xl font-bold tabular-nums ${accentClass}`}>
+            {value.toLocaleString('fr-FR')}
+          </p>
+          {sub && <p className="text-xs text-gray-400 mt-0.5">{sub}</p>}
+        </>
+      )}
+    </div>
+  );
+}
+
+function sexLabel(s: Record<string, number>) {
+  const parts: string[] = [];
+  if (s['M']) parts.push(`${s['M'].toLocaleString('fr-FR')} H`);
+  if (s['F']) parts.push(`${s['F'].toLocaleString('fr-FR')} F`);
+  const other = Object.entries(s)
+    .filter(([k]) => k !== 'M' && k !== 'F')
+    .reduce((a, [, v]) => a + v, 0);
+  if (other) parts.push(`${other.toLocaleString('fr-FR')} autre`);
+  return parts.join(' / ');
+}
+
+function StatsSection({ regime }: { regime: 'cnss' | 'tns' }) {
+  const [stats, setStats] = useState<PatientStats | null>(null);
+  const isTns = regime === 'tns';
+  const accent = isTns ? 'text-tns-600' : 'text-cnss-600';
+  const borderColor = isTns ? 'border-tns-600' : 'border-cnss-600';
+  const bgLight = isTns ? 'bg-tns-50' : 'bg-cnss-50';
+
+  useEffect(() => {
+    getPatientsStats(regime)
+      .then((d) => setStats(d as PatientStats))
+      .catch(() => {});
+  }, [regime]);
+
+  const cards = [
+    { label: 'Total assures', value: stats?.total ?? null },
+    { label: 'Principaux', value: stats?.principaux ?? null },
+    { label: 'Ayants droit', value: stats?.ayants_droit ?? null },
+    { label: 'Hommes', value: stats ? (stats.by_sex['M'] || 0) : null },
+    { label: 'Femmes', value: stats ? (stats.by_sex['F'] || 0) : null },
+    { label: '0 - 6 mois', value: stats?.by_age['0-6mois'] ?? null },
+    { label: '6 mois - 21 ans', value: stats?.by_age['6mois-21ans'] ?? null },
+    { label: '21 - 26 ans', value: stats?.by_age['21-26ans'] ?? null },
+    { label: '26 ans et +', value: stats?.by_age['26ans+'] ?? null },
+  ];
+
+  return (
+    <div className={`rounded-xl border ${borderColor} overflow-hidden`}>
+      <div className={`flex items-center gap-2 px-4 py-2.5 ${bgLight}`}>
+        <BarChart3 className={`w-4 h-4 ${accent}`} />
+        <h3 className={`text-sm font-bold ${isTns ? 'text-tns-700' : 'text-cnss-700'}`}>
+          Statistiques {isTns ? 'TNS' : 'CNSS'}
+        </h3>
+        {!stats && <Loader2 className={`w-3.5 h-3.5 animate-spin ${accent} ml-auto`} />}
+      </div>
+      <div className="overflow-x-auto scrollbar-thin">
+        <div className="flex gap-3 p-4 min-w-max">
+          {cards.map((c) => (
+            <div key={c.label} className="w-40 shrink-0">
+              <StatCard label={c.label} value={c.value} sub={c.sub} accentClass={accent} />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Regime Section — one independent list per regime                    */
+/* ------------------------------------------------------------------ */
+
+function RegimeSection({
+  regime,
+  cardTypes,
+  onSelectPatient,
+  standalone = false,
+}: {
+  regime: 'cnss' | 'tns';
+  cardTypes: string[];
+  onSelectPatient: (p: Patient) => void;
+  standalone?: boolean;
+}) {
+  const isTns = regime === 'tns';
+  const label = isTns ? 'TNS' : 'CNSS';
+  const borderColor = isTns ? 'border-tns-600' : 'border-cnss-600';
+  const textColor = isTns ? 'text-tns-600' : 'text-cnss-600';
+  const bgLight = isTns ? 'bg-tns-50' : 'bg-cnss-50';
+  const ringColor = isTns ? 'focus:ring-tns-500' : 'focus:ring-cnss-500';
+
+  const [data, setData] = useState<PaginatedResponse<Patient> | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [cardType, setCardType] = useState('');
+  const [activeFilter, setActiveFilter] = useState('');
+  const [page, setPage] = useState(1);
+
+  const fetchData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const params: Record<string, string | number> = { page, page_size: 20, regime };
+      if (search) params.search = search;
+      if (cardType) params.card_type = cardType;
+      if (activeFilter) params.active = activeFilter;
+      const result = await getPatients(params);
+      setData(result as unknown as PaginatedResponse<Patient>);
+    } catch {
+      /* empty */
+    } finally {
+      setLoading(false);
+    }
+  }, [page, search, regime, cardType, activeFilter]);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData]);
+
+  // Debounced search
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setSearch(searchInput);
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
+  const hasFilters = search || cardType || activeFilter;
+
+  const resetFilters = () => {
+    setSearchInput('');
+    setSearch('');
+    setCardType('');
+    setActiveFilter('');
+    setPage(1);
+  };
+
+  return (
+    <div>
+      {/* Section Header — hidden when standalone (page title already shows it) */}
+      {!standalone && (
+        <div className={`flex items-center gap-3 px-4 py-3 ${bgLight} rounded-t-xl border-l-4 ${borderColor}`}>
+          <Users className={`w-5 h-5 ${textColor}`} />
+          <div>
+            <h3 className={`text-lg font-bold ${isTns ? 'text-tns-700' : 'text-cnss-700'}`}>
+              Patients {label}
+            </h3>
+            <p className="text-sm text-gray-500">
+              {data ? `${data.total.toLocaleString('fr-FR')} patients` : 'Chargement...'}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Filters */}
+      <div className={`bg-white border border-gray-200 p-4 ${standalone ? 'rounded-t-xl' : 'border-t-0'}`}>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+            <input
+              type="search"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Rechercher par N AMU, nom ou prenom..."
+              className={`w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 ${ringColor}`}
+            />
+          </div>
+
+          <select
+            title="Filtrer par type de carte"
+            value={cardType}
+            onChange={(e) => { setCardType(e.target.value); setPage(1); }}
+            className={`border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 ${ringColor} bg-white`}
+          >
+            <option value="">Tous les types</option>
+            {cardTypes.map((t) => (
+              <option key={t} value={t}>
+                {t === 'P' ? 'Principal' : t === 'A' ? 'Ayant droit' : t}
+              </option>
+            ))}
+          </select>
+
+          <select
+            title="Filtrer par statut"
+            value={activeFilter}
+            onChange={(e) => { setActiveFilter(e.target.value); setPage(1); }}
+            className={`border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 ${ringColor} bg-white`}
+          >
+            <option value="">Tous</option>
+            <option value="true">Actifs</option>
+            <option value="false">Inactifs</option>
+          </select>
+
+          {hasFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="flex items-center gap-1 px-3 py-2 text-sm text-gray-600 hover:text-gray-800 border border-gray-300 rounded-lg hover:bg-gray-50"
+            >
+              <RotateCcw className="w-4 h-4" />
+              Reinitialiser
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Table */}
+      <div className="bg-white rounded-b-xl border border-t-0 border-gray-200 overflow-hidden">
+        {loading ? (
+          <div className="flex items-center justify-center py-12">
+            <Loader2 className={`w-7 h-7 animate-spin ${textColor}`} />
+          </div>
+        ) : data && data.items.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="min-w-full divide-y divide-gray-200">
+              <thead className="bg-gray-50">
+                <tr>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">N AMU</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Nom</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Prenom</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase hidden md:table-cell">Type carte</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase hidden lg:table-cell">N Carte</th>
+                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase hidden xl:table-cell">{isTns ? 'Assure principal' : 'Employeur'}</th>
+                  <th className="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase">Actif</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-200">
+                {data.items.map((p) => (
+                  <tr
+                    key={p.id}
+                    onClick={() => onSelectPatient(p)}
+                    className="hover:bg-gray-50 cursor-pointer transition-colors"
+                  >
+                    <td className={`px-4 py-3 text-sm font-mono ${textColor} font-medium whitespace-nowrap`}>
+                      {p.amu_number}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-900 font-medium">{p.last_name}</td>
+                    <td className="px-4 py-3 text-sm text-gray-900">{p.first_name}</td>
+                    <td className="px-4 py-3 hidden md:table-cell">
+                      <CardTypeBadge type={p.card_type} />
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-500 font-mono hidden lg:table-cell">
+                      {p.card_number || '-'}
+                    </td>
+                    <td className="px-4 py-3 text-sm text-gray-500 hidden xl:table-cell">
+                      {isTns ? (
+                        p.main_insured_name
+                          ? <>{p.main_insured_name}{p.main_insured_card_number && <span className="block text-xs font-mono text-gray-400">{p.main_insured_card_number}</span>}</>
+                          : '-'
+                      ) : (p.employer_name || '-')}
+                    </td>
+                    <td className="px-4 py-3 text-center">
+                      {p.active ? (
+                        <CheckCircle2 className="w-4 h-4 text-green-500 mx-auto" />
+                      ) : (
+                        <XCircle className="w-4 h-4 text-red-400 mx-auto" />
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="text-center py-12 text-gray-500">
+            <Users className="w-10 h-10 mx-auto mb-3 text-gray-300" />
+            <p className="text-sm font-medium">Aucun patient trouve</p>
+          </div>
+        )}
+
+        {/* Pagination */}
+        {data && data.total_pages > 1 && (
+          <div className="flex items-center justify-between px-4 py-3 border-t border-gray-200">
+            <p className="text-sm text-gray-500">
+              Page {data.page} sur {data.total_pages} ({data.total.toLocaleString('fr-FR')} resultats)
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={page <= 1}
+                className="flex items-center gap-1 px-3 py-1.5 border border-gray-300 rounded-lg text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                Prec.
+              </button>
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.min(data.total_pages, p + 1))}
+                disabled={page >= data.total_pages}
+                className="flex items-center gap-1 px-3 py-1.5 border border-gray-300 rounded-lg text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Suiv.
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Main Page                                                           */
+/* ------------------------------------------------------------------ */
+
+function PatientsPageContent() {
+  const searchParams = useSearchParams();
+  const { mode } = useMode();
+  const regimeParam = searchParams.get('regime') || mode; // fallback to current app mode
+  const showCnss = regimeParam === 'cnss';
+  const showTns = regimeParam === 'tns';
+  const isTnsOnly = regimeParam === 'tns';
+
+  const [cardTypes, setCardTypes] = useState<string[]>([]);
+  const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null);
+
+  useEffect(() => {
+    getPatientsCardTypes().then(setCardTypes).catch(() => {});
+  }, []);
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 py-6">
+      {/* Page Header */}
+      <div className="mb-8">
+        <h2 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
+          <Users className={`w-6 h-6 ${isTnsOnly ? 'text-tns-600' : 'text-cnss-600'}`} />
+          {isTnsOnly ? 'Patients TNS' : showCnss && !showTns ? 'Patients CNSS' : 'Patients AMU'}
+        </h2>
+        <p className="text-gray-600 mt-1">
+          {isTnsOnly
+            ? 'Repertoire des patients Travailleurs Non Salaries'
+            : showCnss && !showTns
+              ? 'Repertoire des patients CNSS'
+              : 'Repertoire des patients par regime'}
+        </p>
+      </div>
+
+      {/* Statistiques — top section, loads async */}
+      <div className="mb-8 space-y-4">
+        {showCnss && <StatsSection regime="cnss" />}
+        {showTns && <StatsSection regime="tns" />}
+      </div>
+
+      {/* Patient lists */}
+      <div className="space-y-10">
+        {showCnss && <RegimeSection regime="cnss" cardTypes={cardTypes} onSelectPatient={setSelectedPatient} standalone={showCnss !== showTns} />}
+        {showTns && <RegimeSection regime="tns" cardTypes={cardTypes} onSelectPatient={setSelectedPatient} standalone={showCnss !== showTns} />}
+      </div>
+
+      {/* Detail Modal */}
+      {selectedPatient && (
+        <PatientDetailModal
+          patient={selectedPatient}
+          onClose={() => setSelectedPatient(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Export with Suspense boundary                                        */
+/* ------------------------------------------------------------------ */
+
+export default function PatientsPage() {
+  return (
+    <Suspense fallback={
+      <div className="max-w-7xl mx-auto px-4 py-6">
+        <div className="flex items-center justify-center py-16">
+          <Loader2 className="w-8 h-8 animate-spin text-cnss-600" />
+        </div>
+      </div>
+    }>
+      <PatientsPageContent />
+    </Suspense>
+  );
+}

@@ -6,7 +6,7 @@ not live data from prestaplus.inam.tg.
 """
 
 from flask import Blueprint, request, jsonify, g
-from sqlalchemy import or_, func
+from sqlalchemy import or_, func, case, literal
 from datetime import datetime
 
 from extensions import db
@@ -1207,6 +1207,72 @@ def get_patient(amu_number):
     if not patient:
         return _resp(error="Patient non trouve", code=404)
     return _resp(data=_patient_to_dict(patient))
+
+
+# --- Patient stats cache (in-memory, TTL-based) ---
+_patient_stats_cache: dict = {}  # key: regime -> {"data": ..., "ts": float}
+_PATIENT_STATS_TTL = 300  # 5 minutes
+
+import time as _time
+from dateutil.relativedelta import relativedelta as _relativedelta
+
+
+@db_bp.route("/patients/stats", methods=["GET"])
+@jwt_or_api_key_required
+def patients_stats():
+    """Stats par regime en une seule requete SQL agrege + cache 5 min."""
+    regime = request.args.get("regime", "").strip()
+    cache_key = regime or "__all__"
+
+    # Serve from cache if fresh
+    cached = _patient_stats_cache.get(cache_key)
+    if cached and (_time.time() - cached["ts"]) < _PATIENT_STATS_TTL:
+        return _resp(data=cached["data"])
+
+    today = datetime.now().date()
+    limit_6m = today - _relativedelta(months=6)
+    limit_21 = today - _relativedelta(years=21)
+    limit_26 = today - _relativedelta(years=26)
+
+    filters = [Patient.publish_status == "published"]
+    if regime:
+        filters.append(Patient.regime == regime)
+
+    # Single aggregated query: total, sex breakdown, age breakdown
+    row = db.session.query(
+        func.count(Patient.id).label("total"),
+        func.count(case((Patient.sex == "M", 1))).label("male"),
+        func.count(case((Patient.sex == "F", 1))).label("female"),
+        func.count(case((Patient.birth_date > limit_6m, 1))).label("age_0_6m"),
+        func.count(case(((Patient.birth_date <= limit_6m) & (Patient.birth_date > limit_21), 1))).label("age_6m_21"),
+        func.count(case(((Patient.birth_date <= limit_21) & (Patient.birth_date > limit_26), 1))).label("age_21_26"),
+        func.count(case((Patient.birth_date <= limit_26, 1))).label("age_26_plus"),
+        func.count(case((Patient.birth_date.is_(None), 1))).label("age_unknown"),
+        func.count(case((Patient.card_type == "P", 1))).label("principaux"),
+        func.count(case((Patient.card_type == "A", 1))).label("ayants_droit"),
+    ).filter(*filters).one()
+
+    other_sex = row.total - row.male - row.female
+    by_sex = {"M": row.male, "F": row.female}
+    if other_sex > 0:
+        by_sex["inconnu"] = other_sex
+
+    result = {
+        "total": row.total,
+        "principaux": row.principaux,
+        "ayants_droit": row.ayants_droit,
+        "by_sex": by_sex,
+        "by_age": {
+            "0-6mois": row.age_0_6m,
+            "6mois-21ans": row.age_6m_21,
+            "21-26ans": row.age_21_26,
+            "26ans+": row.age_26_plus,
+            "inconnu": row.age_unknown,
+        },
+    }
+
+    _patient_stats_cache[cache_key] = {"data": result, "ts": _time.time()}
+    return _resp(data=result)
 
 
 # ---------------------------------------------------------------------------

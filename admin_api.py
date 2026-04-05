@@ -565,7 +565,7 @@ MODEL_REGISTRY = {
             "blood_type", "medical_history",
             "sync_status", "extra_info",
         ],
-        "search_fields": ["amu_number", "first_name", "last_name", "insurance_number", "card_number"],
+        "search_fields": ["amu_number", "first_name", "last_name", "insurance_number", "card_number", "regime"],
         "to_dict": _patient_to_dict,
         "bridge_entity_type": "patient",
         "bridge_serializer": lambda p: {

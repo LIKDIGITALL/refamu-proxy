@@ -279,4 +279,28 @@ export async function getAld(code: string) {
   return res.data.data;
 }
 
+// ---------------------------------------------------------------------------
+// Patients
+// ---------------------------------------------------------------------------
+
+export async function getPatients(params: Record<string, string | number> = {}) {
+  const res = await api.get<ApiResponse<PaginatedResponse<Record<string, unknown>>>>('/api/v2/db/patients', { params });
+  return res.data.data;
+}
+
+export async function getPatientsRegimes() {
+  const res = await api.get<ApiResponse<string[]>>('/api/v2/db/patients/regimes');
+  return res.data.data;
+}
+
+export async function getPatientsStats(regime: string) {
+  const res = await api.get<ApiResponse<Record<string, unknown>>>('/api/v2/db/patients/stats', { params: { regime } });
+  return res.data.data;
+}
+
+export async function getPatientsCardTypes() {
+  const res = await api.get<ApiResponse<string[]>>('/api/v2/db/patients/card-types');
+  return res.data.data;
+}
+
 export default api;
