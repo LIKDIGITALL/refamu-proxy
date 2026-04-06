@@ -103,6 +103,7 @@ interface UserAuthContextType {
   login: (username: string, password: string) => Promise<void>;
   logout: () => void;
   hasRole: (...roles: string[]) => boolean;
+  hasPermission: (perm: string) => boolean;
 }
 
 const UserAuthContext = createContext<UserAuthContextType | null>(null);
@@ -133,8 +134,14 @@ export function UserAuthProvider({ children }: { children: ReactNode }) {
     return roles.some((r) => user.roles.includes(r));
   };
 
+  const hasPermission = (perm: string) => {
+    if (!user) return false;
+    if (user.roles.includes('admin')) return true;
+    return (user.permissions || []).includes(perm);
+  };
+
   return (
-    <UserAuthContext.Provider value={{ user, isLoading, isAuthenticated: !!user, login, logout, hasRole }}>
+    <UserAuthContext.Provider value={{ user, isLoading, isAuthenticated: !!user, login, logout, hasRole, hasPermission }}>
       {children}
     </UserAuthContext.Provider>
   );

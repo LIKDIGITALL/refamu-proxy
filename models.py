@@ -10,6 +10,7 @@ class User(db.Model):
     password_hash = db.Column(db.String(256), nullable=False)
     is_active = db.Column(db.Boolean, default=True, nullable=False)
     roles = db.Column(db.String(200), nullable=False, default="user")
+    permissions = db.Column(db.Text, nullable=False, default="")
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
 
     search_logs = db.relationship("SearchLog", backref="user", lazy="dynamic")
@@ -24,12 +25,21 @@ class User(db.Model):
     def has_any_role(self, *roles):
         return bool(set(self.get_roles()).intersection(roles))
 
+    def get_permissions(self):
+        return [p.strip() for p in (self.permissions or "").split(",") if p.strip()]
+
+    def has_permission(self, perm):
+        if self.has_role("admin"):
+            return True
+        return perm in self.get_permissions()
+
     def to_dict(self):
         return {
             "id": self.id,
             "username": self.username,
             "is_active": self.is_active,
             "roles": self.get_roles(),
+            "permissions": self.get_permissions(),
             "created_at": self.created_at.isoformat() if self.created_at else None,
         }
 

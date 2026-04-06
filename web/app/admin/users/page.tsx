@@ -24,6 +24,7 @@ import {
   adminRevokeApiKey,
 } from '@/lib/admin-api';
 import AdminConfirmDialog from '../components/AdminConfirmDialog';
+import { ALL_PERMISSIONS } from '../../client-layout';
 
 const ALL_ROLES = ['admin', 'manager', 'user', 'prestataire'] as const;
 
@@ -45,6 +46,7 @@ function UserFormModal({
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [roles, setRoles] = useState<Set<string>>(new Set(['user']));
+  const [permissions, setPermissions] = useState<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -56,10 +58,15 @@ function UserFormModal({
       setPassword('');
       const r = String(editUser.roles ?? 'user').split(',').map((s) => s.trim());
       setRoles(new Set(r));
+      const p = Array.isArray(editUser.permissions)
+        ? editUser.permissions as string[]
+        : String(editUser.permissions ?? '').split(',').map((s: string) => s.trim()).filter(Boolean);
+      setPermissions(new Set(p));
     } else {
       setUsername('');
       setPassword('');
       setRoles(new Set(['user']));
+      setPermissions(new Set());
     }
     setError('');
   }, [editUser, open]);
@@ -75,13 +82,34 @@ function UserFormModal({
     });
   };
 
+  const togglePermission = (perm: string) => {
+    setPermissions((prev) => {
+      const next = new Set(prev);
+      if (next.has(perm)) next.delete(perm);
+      else next.add(perm);
+      return next;
+    });
+  };
+
+  const selectAllPermissions = () => {
+    setPermissions(new Set(ALL_PERMISSIONS.map((p) => p.key)));
+  };
+
+  const clearAllPermissions = () => {
+    setPermissions(new Set());
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setSaving(true);
     try {
+      const permsStr = Array.from(permissions).join(',');
       if (isEdit) {
-        const data: Record<string, unknown> = { roles: Array.from(roles).join(',') };
+        const data: Record<string, unknown> = {
+          roles: Array.from(roles).join(','),
+          permissions: permsStr,
+        };
         if (password) data.password = password;
         await adminUpdateUser(editUser!.id as number, data);
       } else {
@@ -94,6 +122,7 @@ function UserFormModal({
           username,
           password,
           roles: Array.from(roles).join(','),
+          permissions: permsStr,
         });
       }
       onSaved();
@@ -183,6 +212,48 @@ function UserFormModal({
                 ))}
               </div>
             </div>
+
+            {/* Permissions — pages accessibles */}
+            {!roles.has('admin') && (
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="block text-sm font-medium text-gray-700">Pages accessibles</label>
+                  <div className="flex gap-2">
+                    <button type="button" onClick={selectAllPermissions} className="text-xs text-blue-600 hover:underline">Tout</button>
+                    <button type="button" onClick={clearAllPermissions} className="text-xs text-gray-500 hover:underline">Aucun</button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {ALL_PERMISSIONS.map((p) => (
+                    <label
+                      key={p.key}
+                      className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-sm cursor-pointer border transition-colors ${
+                        permissions.has(p.key)
+                          ? 'bg-green-50 border-green-300 text-green-700'
+                          : 'bg-gray-50 border-gray-200 text-gray-500 hover:bg-gray-100'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={permissions.has(p.key)}
+                        onChange={() => togglePermission(p.key)}
+                        className="sr-only"
+                      />
+                      <span className={`w-2 h-2 rounded-full ${permissions.has(p.key) ? 'bg-green-500' : 'bg-gray-300'}`} />
+                      {p.label}
+                    </label>
+                  ))}
+                </div>
+                {roles.has('admin') ? null : (
+                  <p className="text-xs text-gray-400 mt-1.5">Les administrateurs ont acces a toutes les pages.</p>
+                )}
+              </div>
+            )}
+            {roles.has('admin') && (
+              <div className="bg-blue-50 border border-blue-200 rounded-lg px-4 py-3 text-sm text-blue-700">
+                Les administrateurs ont automatiquement acces a toutes les pages.
+              </div>
+            )}
 
             <div className="flex justify-end gap-3 pt-2">
               <button type="button" onClick={onClose} className="px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 rounded-lg transition-colors">
@@ -477,6 +548,7 @@ export default function AdminUsersPage() {
                 <th className="text-left px-4 py-3 font-medium text-gray-600">ID</th>
                 <th className="text-left px-4 py-3 font-medium text-gray-600">Utilisateur</th>
                 <th className="text-left px-4 py-3 font-medium text-gray-600">Rôles</th>
+                <th className="text-left px-4 py-3 font-medium text-gray-600">Pages autorisées</th>
                 <th className="text-left px-4 py-3 font-medium text-gray-600">Statut</th>
                 <th className="text-left px-4 py-3 font-medium text-gray-600">Créé le</th>
                 <th className="text-right px-4 py-3 font-medium text-gray-600">Actions</th>
@@ -485,13 +557,13 @@ export default function AdminUsersPage() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={6} className="text-center py-8 text-gray-400">
+                  <td colSpan={7} className="text-center py-8 text-gray-400">
                     Chargement...
                   </td>
                 </tr>
               ) : users.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="text-center py-8 text-gray-400">
+                  <td colSpan={7} className="text-center py-8 text-gray-400">
                     Aucun utilisateur trouvé
                   </td>
                 </tr>
@@ -513,6 +585,27 @@ export default function AdminUsersPage() {
                             </span>
                           ))}
                         </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        {userRoles.includes('admin') ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-blue-50 text-blue-600">
+                            Toutes
+                          </span>
+                        ) : (
+                          <div className="flex flex-wrap gap-1">
+                            {Array.isArray(u.permissions) && (u.permissions as string[]).length > 0
+                              ? (u.permissions as string[]).map((p) => {
+                                  const label = ALL_PERMISSIONS.find((ap) => ap.key === p)?.label || p;
+                                  return (
+                                    <span key={p} className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-green-50 text-green-700">
+                                      {label}
+                                    </span>
+                                  );
+                                })
+                              : <span className="text-xs text-gray-400">Aucune</span>
+                            }
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3">
                         {u.is_active ? (

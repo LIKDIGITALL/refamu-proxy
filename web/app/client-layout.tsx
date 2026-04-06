@@ -29,25 +29,37 @@ import { getTnsStats } from '@/lib/tns-api';
 // Nav items per mode
 // ---------------------------------------------------------------------------
 
+// Permission keys for each page — admin has all by default
+export const ALL_PERMISSIONS = [
+  { key: 'actes', label: 'Actes Médicaux' },
+  { key: 'produits', label: 'Produits' },
+  { key: 'sejours', label: 'Séjours Hospitaliers' },
+  { key: 'prestataires', label: 'Prestataires' },
+  { key: 'prescripteurs', label: 'Prescripteurs' },
+  { key: 'pathologies', label: 'Pathologies' },
+  { key: 'patients', label: 'Patients' },
+  { key: 'outils', label: 'Outils / Simulateurs' },
+];
+
 const cnssNavItems = [
-  { href: '/', label: 'Accueil', icon: Home, exact: true },
-  { href: '/actes', label: 'Actes Médicaux', icon: Stethoscope },
-  { href: '/produits', label: 'Produits', icon: Pill },
-  { href: '/sejours', label: 'Séjours Hospitaliers', icon: BedDouble },
-  { href: '/prestataires', label: 'Prestataires', icon: Building2 },
-  { href: '/prescripteurs', label: 'Prescripteurs', icon: UserCheck },
-  { href: '/pathologies', label: 'Pathologies', icon: HeartPulse },
-  { href: '/patients?regime=cnss', label: 'Patients', icon: Users },
-  { href: '/outils', label: 'Outils', icon: Wrench },
+  { href: '/', label: 'Accueil', icon: Home, exact: true, perm: null },
+  { href: '/actes', label: 'Actes Médicaux', icon: Stethoscope, perm: 'actes' },
+  { href: '/produits', label: 'Produits', icon: Pill, perm: 'produits' },
+  { href: '/sejours', label: 'Séjours Hospitaliers', icon: BedDouble, perm: 'sejours' },
+  { href: '/prestataires', label: 'Prestataires', icon: Building2, perm: 'prestataires' },
+  { href: '/prescripteurs', label: 'Prescripteurs', icon: UserCheck, perm: 'prescripteurs' },
+  { href: '/pathologies', label: 'Pathologies', icon: HeartPulse, perm: 'pathologies' },
+  { href: '/patients?regime=cnss', label: 'Patients', icon: Users, perm: 'patients' },
+  { href: '/outils', label: 'Outils', icon: Wrench, perm: 'outils' },
 ];
 
 const tnsNavItems = [
-  { href: '/tns', label: 'Accueil', icon: Home, exact: true },
-  { href: '/tns/actes', label: 'Actes Médicaux', icon: Stethoscope },
-  { href: '/tns/produits', label: 'Produits', icon: Pill },
-  { href: '/tns/hospitalisation', label: 'Hospitalisation', icon: BedDouble },
-  { href: '/patients?regime=tns', label: 'Patients', icon: Users },
-  { href: '/tns/outils', label: 'Outils', icon: Wrench },
+  { href: '/tns', label: 'Accueil', icon: Home, exact: true, perm: null },
+  { href: '/tns/actes', label: 'Actes Médicaux', icon: Stethoscope, perm: 'actes' },
+  { href: '/tns/produits', label: 'Produits', icon: Pill, perm: 'produits' },
+  { href: '/tns/hospitalisation', label: 'Hospitalisation', icon: BedDouble, perm: 'sejours' },
+  { href: '/patients?regime=tns', label: 'Patients', icon: Users, perm: 'patients' },
+  { href: '/tns/outils', label: 'Outils', icon: Wrench, perm: 'outils' },
 ];
 
 // ---------------------------------------------------------------------------
@@ -365,7 +377,9 @@ function LayoutInner({ children }: { children: ReactNode }) {
     return <>{children}</>;
   }
 
-  const navItems = isTns ? tnsNavItems : cnssNavItems;
+  const { hasPermission } = useUserAuth();
+  const allNavItems = isTns ? tnsNavItems : cnssNavItems;
+  const navItems = allNavItems.filter((item) => !item.perm || hasPermission(item.perm));
 
   // Active colors per mode
   const activeClasses = isTns ? 'bg-tns-50 text-tns-700' : 'bg-cnss-50 text-cnss-700';
@@ -535,8 +549,16 @@ function LayoutInner({ children }: { children: ReactNode }) {
         />
       )}
 
-      {/* Main Content */}
-      <main className="flex-1 pb-20 md:pb-0">{children}</main>
+      {/* Main Content — with permission check */}
+      <main className="flex-1 pb-20 md:pb-0">
+        {(() => {
+          const requiredPerm = getRequiredPermission(pathname);
+          if (requiredPerm && !hasPermission(requiredPerm)) {
+            return <AccessDenied />;
+          }
+          return children;
+        })()}
+      </main>
 
       {/* Footer — hidden on mobile (bottom nav takes its place) */}
       <div className="hidden md:block">
@@ -571,9 +593,52 @@ function LayoutInner({ children }: { children: ReactNode }) {
 // Auth Gate — requires login for all public pages
 // ---------------------------------------------------------------------------
 
+// Map routes to permission keys
+const ROUTE_PERMISSIONS: { prefix: string; perm: string }[] = [
+  { prefix: '/actes', perm: 'actes' },
+  { prefix: '/produits', perm: 'produits' },
+  { prefix: '/sejours', perm: 'sejours' },
+  { prefix: '/prestataires', perm: 'prestataires' },
+  { prefix: '/prescripteurs', perm: 'prescripteurs' },
+  { prefix: '/pathologies', perm: 'pathologies' },
+  { prefix: '/patients', perm: 'patients' },
+  { prefix: '/outils', perm: 'outils' },
+  { prefix: '/tns/actes', perm: 'actes' },
+  { prefix: '/tns/produits', perm: 'produits' },
+  { prefix: '/tns/hospitalisation', perm: 'sejours' },
+  { prefix: '/tns/outils', perm: 'outils' },
+];
+
+function getRequiredPermission(pathname: string): string | null {
+  for (const route of ROUTE_PERMISSIONS) {
+    if (pathname === route.prefix || pathname.startsWith(route.prefix + '/') || pathname.startsWith(route.prefix + '?')) {
+      return route.perm;
+    }
+  }
+  return null;
+}
+
+function AccessDenied() {
+  return (
+    <div className="min-h-[60vh] flex flex-col items-center justify-center text-center px-4">
+      <div className="w-16 h-16 rounded-full bg-red-50 flex items-center justify-center mb-4">
+        <Shield className="w-8 h-8 text-red-400" />
+      </div>
+      <h2 className="text-xl font-bold text-gray-900 mb-2">Acc&egrave;s non autoris&eacute;</h2>
+      <p className="text-sm text-gray-500 max-w-sm">
+        Vous n&apos;avez pas la permission d&apos;acc&eacute;der &agrave; cette page.
+        Contactez votre administrateur pour obtenir l&apos;acc&egrave;s.
+      </p>
+      <Link href="/" className="mt-6 px-4 py-2 bg-cnss-600 text-white text-sm font-medium rounded-lg hover:bg-cnss-700 transition-colors">
+        Retour &agrave; l&apos;accueil
+      </Link>
+    </div>
+  );
+}
+
 function AuthGate({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const { isAuthenticated, isLoading } = useUserAuth();
+  const { isAuthenticated, isLoading, hasPermission } = useUserAuth();
 
   // Admin has its own auth system, skip gate
   const isAdminRoute = pathname.startsWith('/admin');
@@ -591,7 +656,6 @@ function AuthGate({ children }: { children: ReactNode }) {
   }
 
   if (!isAuthenticated) {
-    // Render login page inline
     return <LoginInline />;
   }
 

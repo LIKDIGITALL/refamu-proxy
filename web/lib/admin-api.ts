@@ -345,6 +345,7 @@ export async function adminCreateUser(data: {
   username: string;
   password: string;
   roles: string;
+  permissions?: string;
 }): Promise<Record<string, unknown>> {
   const res = await adminApi.post<ApiResponse<Record<string, unknown>>>(
     '/api/v2/admin/users',

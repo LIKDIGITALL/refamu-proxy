@@ -310,12 +310,13 @@ export interface AppUser {
   id: number;
   username: string;
   roles: string[];
+  permissions: string[];
 }
 
 export async function userLogin(username: string, password: string): Promise<AppUser> {
   const res = await axios.post('/api/v1/auth/login', { username, password });
-  const { access_token, refresh_token, roles, username: uname } = res.data.data;
-  const user: AppUser = { id: 0, username: uname || username, roles: roles || [] };
+  const { access_token, refresh_token, roles, permissions, username: uname } = res.data.data;
+  const user: AppUser = { id: 0, username: uname || username, roles: roles || [], permissions: permissions || [] };
   sessionStorage.setItem(USER_TOKEN_KEY, access_token);
   sessionStorage.setItem(USER_REFRESH_KEY, refresh_token);
   sessionStorage.setItem(USER_DATA_KEY, JSON.stringify(user));

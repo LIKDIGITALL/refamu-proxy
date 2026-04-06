@@ -1269,10 +1269,15 @@ def create_user():
     if User.query.filter_by(username=username).first():
         return _resp(error="Username already exists", code=409)
 
+    permissions = data.get("permissions", "")
+    if isinstance(permissions, list):
+        permissions = ",".join(permissions)
+
     user = User(
         username=username,
         password_hash=generate_password_hash(password),
         roles=",".join(requested),
+        permissions=permissions,
     )
     db.session.add(user)
     db.session.commit()
@@ -1309,6 +1314,12 @@ def update_user(user_id):
 
     if "password" in data and len(data["password"]) >= 8:
         user.password_hash = generate_password_hash(data["password"])
+
+    if "permissions" in data:
+        perms = data["permissions"]
+        if isinstance(perms, list):
+            perms = ",".join(perms)
+        user.permissions = perms
 
     db.session.commit()
     return _resp(data=user.to_dict(), message="User updated")
