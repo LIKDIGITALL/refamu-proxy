@@ -83,3 +83,65 @@ export function PrestaProvider({ children }: { children: ReactNode }) {
 export function usePresta() {
   return useContext(PrestaContext);
 }
+
+// ---------------------------------------------------------------------------
+// User auth context (public pages requiring login)
+// ---------------------------------------------------------------------------
+
+import {
+  AppUser,
+  userLogin as apiUserLogin,
+  userLogout as apiUserLogout,
+  getStoredUser,
+  isUserAuthenticated,
+} from '@/lib/api';
+
+interface UserAuthContextType {
+  user: AppUser | null;
+  isLoading: boolean;
+  isAuthenticated: boolean;
+  login: (username: string, password: string) => Promise<void>;
+  logout: () => void;
+  hasRole: (...roles: string[]) => boolean;
+}
+
+const UserAuthContext = createContext<UserAuthContextType | null>(null);
+
+export function UserAuthProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<AppUser | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    if (isUserAuthenticated()) {
+      setUser(getStoredUser());
+    }
+    setIsLoading(false);
+  }, []);
+
+  const login = async (username: string, password: string) => {
+    const u = await apiUserLogin(username, password);
+    setUser(u);
+  };
+
+  const logout = () => {
+    setUser(null);
+    apiUserLogout();
+  };
+
+  const hasRole = (...roles: string[]) => {
+    if (!user) return false;
+    return roles.some((r) => user.roles.includes(r));
+  };
+
+  return (
+    <UserAuthContext.Provider value={{ user, isLoading, isAuthenticated: !!user, login, logout, hasRole }}>
+      {children}
+    </UserAuthContext.Provider>
+  );
+}
+
+export function useUserAuth() {
+  const ctx = useContext(UserAuthContext);
+  if (!ctx) throw new Error('useUserAuth must be used within UserAuthProvider');
+  return ctx;
+}

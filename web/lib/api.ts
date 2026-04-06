@@ -303,4 +303,44 @@ export async function getPatientsCardTypes() {
   return res.data.data;
 }
 
+// ---------------------------------------------------------------------------
+// User authentication (session-based for protected public pages)
+// ---------------------------------------------------------------------------
+
+const USER_TOKEN_KEY = 'user_access_token';
+const USER_REFRESH_KEY = 'user_refresh_token';
+const USER_DATA_KEY = 'user_data';
+
+export interface AppUser {
+  id: number;
+  username: string;
+  roles: string[];
+}
+
+export async function userLogin(username: string, password: string): Promise<AppUser> {
+  const res = await axios.post('/api/v1/auth/login', { username, password });
+  const { access_token, refresh_token, roles, username: uname } = res.data.data;
+  const user: AppUser = { id: 0, username: uname || username, roles: roles || [] };
+  sessionStorage.setItem(USER_TOKEN_KEY, access_token);
+  sessionStorage.setItem(USER_REFRESH_KEY, refresh_token);
+  sessionStorage.setItem(USER_DATA_KEY, JSON.stringify(user));
+  return user;
+}
+
+export function userLogout() {
+  sessionStorage.removeItem(USER_TOKEN_KEY);
+  sessionStorage.removeItem(USER_REFRESH_KEY);
+  sessionStorage.removeItem(USER_DATA_KEY);
+}
+
+export function getStoredUser(): AppUser | null {
+  const raw = typeof window !== 'undefined' ? sessionStorage.getItem(USER_DATA_KEY) : null;
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch { return null; }
+}
+
+export function isUserAuthenticated(): boolean {
+  return typeof window !== 'undefined' && !!sessionStorage.getItem(USER_TOKEN_KEY);
+}
+
 export default api;

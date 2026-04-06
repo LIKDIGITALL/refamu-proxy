@@ -93,8 +93,8 @@ adminApi.interceptors.response.use(
       }
 
       clearTokens();
-      if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/admin/login')) {
-        window.location.href = '/admin/login';
+      if (typeof window !== 'undefined') {
+        window.location.href = '/';
       }
     }
     return Promise.reject(error);
@@ -133,7 +133,7 @@ export async function adminLogin(username: string, password: string): Promise<Ad
 export function adminLogout() {
   clearTokens();
   if (typeof window !== 'undefined') {
-    window.location.href = '/admin/login';
+    window.location.href = '/';
   }
 }
 
@@ -150,6 +150,41 @@ export function getAdminUser(): AdminUser | null {
 
 export function isAdminAuthenticated(): boolean {
   return !!getToken() && !!getAdminUser();
+}
+
+/**
+ * Bridge: if user is already logged in via the main login (user_access_token)
+ * and has admin role, copy tokens to admin session storage.
+ */
+export function bridgeUserSession(): AdminUser | null {
+  if (typeof window === 'undefined') return null;
+
+  const userToken = sessionStorage.getItem('user_access_token');
+  const userRefresh = sessionStorage.getItem('user_refresh_token');
+  const userData = sessionStorage.getItem('user_data');
+
+  if (!userToken || !userData) return null;
+
+  try {
+    const parsed = JSON.parse(userData);
+    const roles: string[] = parsed.roles || [];
+
+    if (!roles.includes('admin')) return null;
+
+    // Copy tokens to admin session
+    setTokens(userToken, userRefresh || '');
+
+    const adminUser: AdminUser = {
+      id: parsed.id || 0,
+      username: parsed.username,
+      roles,
+      is_active: true,
+    };
+    sessionStorage.setItem(USER_KEY, JSON.stringify(adminUser));
+    return adminUser;
+  } catch {
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------

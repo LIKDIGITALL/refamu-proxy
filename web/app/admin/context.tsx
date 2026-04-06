@@ -8,6 +8,7 @@ import {
   adminLogout as apiLogout,
   getAdminUser,
   isAdminAuthenticated,
+  bridgeUserSession,
 } from '@/lib/admin-api';
 
 interface AdminAuthContextType {
@@ -29,8 +30,20 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (isAdminAuthenticated()) {
       setUser(getAdminUser());
-    } else if (pathname !== '/admin/login' && !pathname.startsWith('/admin/restore-db')) {
-      router.replace('/admin/login');
+      setIsLoading(false);
+      return;
+    }
+
+    // Try to bridge from the main user session
+    const bridged = bridgeUserSession();
+    if (bridged) {
+      setUser(bridged);
+      setIsLoading(false);
+      return;
+    }
+
+    if (pathname !== '/admin/login' && !pathname.startsWith('/admin/restore-db')) {
+      router.replace('/');
     }
     setIsLoading(false);
   }, [pathname, router]);
