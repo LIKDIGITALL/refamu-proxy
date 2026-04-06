@@ -1,6 +1,6 @@
 'use client';
 
-import { ReactNode, useState, useEffect } from 'react';
+import { ReactNode, useState, useEffect, Suspense } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -738,14 +738,16 @@ function LoginInline() {
 
 export default function ClientLayout({ children }: { children: ReactNode }) {
   return (
-    <UserAuthProvider>
-      <AuthGate>
-        <ModeProvider>
-          <PrestaProvider>
-            <LayoutInner>{children}</LayoutInner>
-          </PrestaProvider>
-        </ModeProvider>
-      </AuthGate>
-    </UserAuthProvider>
+    <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="text-gray-400 text-sm">Chargement...</div></div>}>
+      <UserAuthProvider>
+        <AuthGate>
+          <ModeProvider>
+            <PrestaProvider>
+              <LayoutInner>{children}</LayoutInner>
+            </PrestaProvider>
+          </ModeProvider>
+        </AuthGate>
+      </UserAuthProvider>
+    </Suspense>
   );
 }

@@ -27,6 +27,7 @@ SERVICES = {
         "image": "liksoft/refamu-web",
         "context": "./web",
         "dockerfile": "Dockerfile",
+        "pre_build": ["npm", "run", "build"],
     },
     "publisher": {
         "image": "liksoft/refamu-publisher",
@@ -51,11 +52,11 @@ class DockerBuilder:
         self.registry = os.getenv("DOCKER_REGISTRY", "")
         self.platforms = ["linux/amd64", "linux/arm64"]
 
-    def run_command(self, cmd, check=True):
+    def run_command(self, cmd, check=True, cwd=None):
         """Execute shell command and return result"""
-        print(f"Running: {' '.join(cmd)}")
+        print(f"Running: {' '.join(cmd)}{f' (in {cwd})' if cwd else ''}")
         try:
-            result = subprocess.run(cmd, check=check, capture_output=True, text=True)
+            result = subprocess.run(cmd, check=check, capture_output=True, text=True, cwd=cwd)
             if result.stdout:
                 print(result.stdout)
             return result
@@ -118,6 +119,12 @@ class DockerBuilder:
         print(f"\n{'='*60}")
         print(f"Building service: {service_name} ({image_name})")
         print(f"{'='*60}")
+
+        # Run pre-build step (e.g. npm run build for web)
+        pre_build = service_config.get("pre_build")
+        if pre_build:
+            print(f"Running pre-build: {' '.join(pre_build)} (in {context})")
+            self.run_command(pre_build, cwd=context)
 
         cmd = [
             "docker", "buildx", "build",

@@ -5,47 +5,34 @@ const api = axios.create({
   headers: { 'Content-Type': 'application/json' },
 });
 
-let accessToken: string | null = null;
-let refreshToken: string | null = null;
-let loginPromise: Promise<void> | null = null;
+const USER_TOKEN_KEY = 'user_access_token';
+const USER_REFRESH_KEY = 'user_refresh_token';
 
-const API_USER = process.env.NEXT_PUBLIC_API_USER || 'admin';
-const API_PASS = process.env.NEXT_PUBLIC_API_PASSWORD || 'password123';
+function getUserToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  return sessionStorage.getItem(USER_TOKEN_KEY);
+}
 
-async function login() {
-  const res = await axios.post('/api/v1/auth/login', {
-    username: API_USER,
-    password: API_PASS,
+function getUserRefreshToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  return sessionStorage.getItem(USER_REFRESH_KEY);
+}
+
+async function refreshUserToken() {
+  const rt = getUserRefreshToken();
+  if (!rt) throw new Error('No refresh token');
+  const res = await axios.post('/api/v1/auth/refresh', {}, {
+    headers: { Authorization: `Bearer ${rt}` },
   });
-  accessToken = res.data.data.access_token;
-  refreshToken = res.data.data.refresh_token;
-}
-
-async function ensureAuth() {
-  if (accessToken) return;
-  if (!loginPromise) {
-    loginPromise = login().finally(() => { loginPromise = null; });
-  }
-  await loginPromise;
-}
-
-async function refresh() {
-  try {
-    const res = await axios.post('/api/v1/auth/refresh', {}, {
-      headers: { Authorization: `Bearer ${refreshToken}` },
-    });
-    accessToken = res.data.data.access_token;
-  } catch {
-    accessToken = null;
-    refreshToken = null;
-    await login();
-  }
+  const newToken = res.data.data.access_token;
+  sessionStorage.setItem(USER_TOKEN_KEY, newToken);
+  return newToken;
 }
 
 api.interceptors.request.use(async (config) => {
-  await ensureAuth();
-  if (accessToken) {
-    config.headers.Authorization = `Bearer ${accessToken}`;
+  const token = getUserToken();
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
 });
@@ -55,9 +42,19 @@ api.interceptors.response.use(
   async (error) => {
     if (error.response?.status === 401 && !error.config._retry) {
       error.config._retry = true;
-      await refresh();
-      error.config.headers.Authorization = `Bearer ${accessToken}`;
-      return api(error.config);
+      try {
+        const newToken = await refreshUserToken();
+        error.config.headers.Authorization = `Bearer ${newToken}`;
+        return api(error.config);
+      } catch {
+        // Refresh failed — clear session, user will see login
+        if (typeof window !== 'undefined') {
+          sessionStorage.removeItem(USER_TOKEN_KEY);
+          sessionStorage.removeItem(USER_REFRESH_KEY);
+          sessionStorage.removeItem('user_data');
+          window.location.reload();
+        }
+      }
     }
     return Promise.reject(error);
   }
@@ -307,8 +304,6 @@ export async function getPatientsCardTypes() {
 // User authentication (session-based for protected public pages)
 // ---------------------------------------------------------------------------
 
-const USER_TOKEN_KEY = 'user_access_token';
-const USER_REFRESH_KEY = 'user_refresh_token';
 const USER_DATA_KEY = 'user_data';
 
 export interface AppUser {
