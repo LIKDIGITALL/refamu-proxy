@@ -41,7 +41,7 @@ import hashlib
 from datetime import datetime, timedelta
 from functools import wraps
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, render_template_string
 from flask_cors import CORS
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from werkzeug.security import generate_password_hash
@@ -62,6 +62,12 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger("prestaplus-proxy")
+
+# Silence urllib3 InsecureRequestWarning when PRESTAPLUS_VERIFY_SSL=false
+if not Config.PRESTAPLUS_VERIFY_SSL:
+    import urllib3
+    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+    logger.warning("PRESTAPLUS_VERIFY_SSL=false — SSL verification disabled for upstream PrestaPlus")
 
 
 # ---------------------------------------------------------------------------
@@ -318,7 +324,7 @@ class PrestaPlusFetcher:
 
     def _post(self, url, data):
         try:
-            r = self.session.post(url, data=data, timeout=self.cfg.REQUEST_TIMEOUT, verify=True)
+            r = self.session.post(url, data=data, timeout=self.cfg.REQUEST_TIMEOUT, verify=self.cfg.PRESTAPLUS_VERIFY_SSL)
             r.raise_for_status()
             return r.text
         except http_requests.Timeout:
@@ -375,7 +381,7 @@ class INAMPrestataireFetcher:
         url = self.cfg.INAM_PRESTATAIRES_URL
         try:
             timeout = getattr(self.cfg, 'INAM_PRESTATAIRES_TIMEOUT', 60)
-            r = self.session.get(url, timeout=timeout, verify=True)
+            r = self.session.get(url, timeout=timeout, verify=self.cfg.PRESTAPLUS_VERIFY_SSL)
             r.raise_for_status()
         except http_requests.Timeout:
             raise ExternalServiceError("INAM prestataires page timeout")
@@ -502,6 +508,129 @@ def _current_user_id():
 
 
 # ---------------------------------------------------------------------------
+# Page HTML de statut (root /)
+# ---------------------------------------------------------------------------
+
+STATUS_PAGE_HTML = r"""<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>RefAMU — Hub des données de référence de l'AMU</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  :root {
+    --bg:#0b1220; --card:#121a2b; --border:#1f2a44; --text:#e6edf7; --muted:#8aa0c2;
+    --up:#22c55e; --down:#ef4444; --degraded:#f59e0b; --disabled:#6b7280; --accent:#3b82f6;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:var(--bg);color:var(--text);line-height:1.5}
+  header{padding:24px 32px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}
+  header h1{margin:0;font-size:20px;font-weight:600}
+  header .meta{color:var(--muted);font-size:13px}
+  main{padding:24px 32px;max-width:1200px;margin:0 auto}
+  .overall{display:inline-flex;align-items:center;gap:8px;padding:6px 14px;border-radius:999px;font-weight:600;font-size:14px}
+  .overall.healthy{background:rgba(34,197,94,.15);color:var(--up);border:1px solid rgba(34,197,94,.3)}
+  .overall.degraded{background:rgba(245,158,11,.15);color:var(--degraded);border:1px solid rgba(245,158,11,.3)}
+  .overall.unhealthy{background:rgba(239,68,68,.15);color:var(--down);border:1px solid rgba(239,68,68,.3)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:16px;margin-top:24px}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:18px}
+  .card h3{margin:0 0 12px;font-size:15px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .badge{font-size:11px;padding:3px 10px;border-radius:999px;font-weight:600;text-transform:uppercase;letter-spacing:.5px}
+  .badge.up,.badge.active,.badge.enabled{background:rgba(34,197,94,.18);color:var(--up)}
+  .badge.idle,.badge.not_initialized,.badge.disabled{background:rgba(107,114,128,.2);color:var(--disabled)}
+  .badge.degraded{background:rgba(245,158,11,.18);color:var(--degraded)}
+  .badge.down,.badge.unknown{background:rgba(239,68,68,.18);color:var(--down)}
+  .row{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.04);font-size:13px}
+  .row:last-child{border-bottom:none}
+  .row .k{color:var(--muted)}
+  .row .v{color:var(--text);font-family:"SF Mono",Menlo,monospace;font-size:12px;text-align:right;max-width:60%;overflow-wrap:anywhere}
+  .links{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+  .links a{color:var(--accent);text-decoration:none;font-size:13px;padding:4px 10px;border:1px solid var(--border);border-radius:6px}
+  .links a:hover{background:var(--border)}
+  .err{color:var(--down);font-size:12px;font-family:monospace;background:rgba(239,68,68,.08);padding:8px;border-radius:6px;margin-top:8px;word-break:break-all}
+  .loading{text-align:center;color:var(--muted);padding:60px}
+  .records{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin-top:8px}
+  .records .pill{background:rgba(59,130,246,.1);border:1px solid rgba(59,130,246,.2);border-radius:6px;padding:6px 10px;font-size:12px;display:flex;justify-content:space-between}
+  .records .pill .n{color:var(--accent);font-weight:600}
+  footer{display:flex;justify-content:center;align-items:center;gap:12px;flex-wrap:wrap;padding:20px 24px;color:var(--muted);font-size:12px;border-top:1px solid var(--border);margin-top:24px}
+  footer .sep{opacity:.4}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>RefAMU API <span style="color:var(--muted);font-weight:400">— Hub des données de référence de l'AMU</span></h1>
+    <div class="meta" id="meta">Chargement…</div>
+  </div>
+  <div id="overall-wrap"></div>
+</header>
+<main>
+  <div class="links">
+    <a href="/api/v1/health">/api/v1/health</a>
+    <a href="/api/v1/status">/api/v1/status</a>
+    <a href="/api/v1/modules">/api/v1/modules</a>
+    <a href="/api/docs">/api/docs</a>
+  </div>
+  <div id="content" class="loading">Chargement du statut…</div>
+</main>
+<footer>
+  <span>Auto-rafraîchissement 15s · <span id="last-fetch">—</span></span>
+  <span class="sep">·</span>
+  <span style="text-transform:uppercase;letter-spacing:.5px;font-size:11px">Propulsé par <strong style="color:var(--accent)">LIKSOFT</strong></span>
+  <span class="sep">·</span>
+  <span>Écrire au dev : <a href="mailto:siamu@liksoft.tg" style="color:var(--accent);text-decoration:none">siamu@liksoft.tg</a></span>
+</footer>
+<script>
+const SERVICE_LABELS = {
+  database:"Base de données",
+  prestaplus_upstream:"PrestaPlus (upstream)",
+  rabbitmq_publisher:"RabbitMQ Publisher",
+  consumer:"Consumer (crawler)",
+  cache:"Cache"
+};
+function row(k,v){return `<div class="row"><span class="k">${k}</span><span class="v">${v}</span></div>`;}
+function renderService(name,svc){
+  const label=SERVICE_LABELS[name]||name;
+  const status=svc.status||"unknown";
+  let body="";
+  if(svc.records){
+    body+='<div class="records">';
+    for(const [k,v] of Object.entries(svc.records)){
+      body+=`<div class="pill"><span>${k}</span><span class="n">${v.toLocaleString()}</span></div>`;
+    }
+    body+="</div>";
+  }
+  for(const [k,v] of Object.entries(svc)){
+    if(["status","records","error"].includes(k))continue;
+    body+=row(k,typeof v==="object"?JSON.stringify(v):v);
+  }
+  if(svc.error)body+=`<div class="err">${svc.error}</div>`;
+  return `<div class="card"><h3>${label}<span class="badge ${status}">${status}</span></h3>${body}</div>`;
+}
+async function refresh(){
+  try{
+    const r=await fetch("/api/v1/status",{cache:"no-store"});
+    const j=await r.json();
+    const d=j.data||{};
+    const overall=d.overall||"unknown";
+    document.getElementById("overall-wrap").innerHTML=`<span class="overall ${overall}">● ${overall.toUpperCase()}</span>`;
+    document.getElementById("meta").textContent=`Version ${d.version||"?"} · ${d.timestamp||""}`;
+    const services=d.services||{};
+    document.getElementById("content").className="grid";
+    document.getElementById("content").innerHTML=Object.entries(services).map(([n,s])=>renderService(n,s)).join("");
+    document.getElementById("last-fetch").textContent=new Date().toLocaleTimeString();
+  }catch(e){
+    document.getElementById("content").innerHTML=`<div class="err">Erreur de chargement: ${e.message}</div>`;
+  }
+}
+refresh();
+setInterval(refresh,15000);
+</script>
+</body>
+</html>"""
+
+
+# ---------------------------------------------------------------------------
 # App factory
 # ---------------------------------------------------------------------------
 
@@ -542,6 +671,10 @@ def create_app():
     app.register_blueprint(tns_bp)
     from tns.import_tns import register_cli as tns_register_cli
     tns_register_cli(app)
+
+    # Seed du découpage administratif togolais
+    from seed_togo_admin import seed_togo_admin
+    app.cli.add_command(seed_togo_admin)
 
     # Backup & Restore
     from backup_restore import backup_bp, register_backup_cli, start_backup_scheduler
@@ -857,6 +990,11 @@ def create_app():
     # Utility routes (public)
     # ------------------------------------------------------------------
 
+    @app.route("/", methods=["GET"])
+    def index():
+        """Page HTML de statut — consomme /api/v1/status et s'auto-rafraîchit."""
+        return render_template_string(STATUS_PAGE_HTML)
+
     @app.route("/api/v1/health", methods=["GET"])
     def health():
         return _resp(data={
@@ -888,10 +1026,14 @@ def create_app():
             patients = db.session.query(Patient).count()
             diseases = db.session.query(Disease).count()
             alds = db.session.query(AldRef).count()
+            from urllib.parse import urlparse
+            _u = urlparse(Config.SQLALCHEMY_DATABASE_URI)
             services["database"] = {
                 "status": "up",
                 "type": "PostgreSQL",
-                "uri": Config.SQLALCHEMY_DATABASE_URI.split("@")[-1] if "@" in Config.SQLALCHEMY_DATABASE_URI else "local",
+                "host": _u.hostname or "local",
+                "port": _u.port or 5432,
+                "database": (_u.path or "/").lstrip("/") or "—",
                 "records": {
                     "actes": actes,
                     "produits": produits,
@@ -908,7 +1050,7 @@ def create_app():
 
         # 2. PrestaPlus upstream
         try:
-            r = http_requests.get(Config.PRESTAPLUS_BASE_URL, timeout=5)
+            r = http_requests.get(Config.PRESTAPLUS_BASE_URL, timeout=5, verify=Config.PRESTAPLUS_VERIFY_SSL)
             services["prestaplus_upstream"] = {
                 "status": "up" if r.status_code < 500 else "degraded",
                 "url": Config.PRESTAPLUS_BASE_URL,
@@ -942,16 +1084,30 @@ def create_app():
         else:
             services["rabbitmq_publisher"] = {"status": "disabled"}
 
-        # 4. Consumer (crawler) state
+        # 4. Consumer (crawler) state — un état par module
         try:
-            state = db.session.query(ConsumerState).first()
-            if state:
+            states = db.session.query(ConsumerState).all()
+            if states:
+                # Considéré "actif" si au moins un module a tourné dans les 2× l'intervalle
+                threshold = timedelta(seconds=Config.CONSUMER_INTERVAL_SECONDS * 2)
+                now = datetime.utcnow()
+                last_run = max((s.last_run_at for s in states if s.last_run_at), default=None)
+                is_active = last_run is not None and (now - last_run) < threshold
                 services["consumer"] = {
-                    "status": "active" if state.is_running else "idle",
-                    "current_prefix": state.current_prefix,
-                    "cycle_count": state.cycle_count,
-                    "last_run_at": state.last_run_at.isoformat() if state.last_run_at else None,
+                    "status": "active" if is_active else "idle",
+                    "modules_tracked": len(states),
+                    "last_run_at": last_run.isoformat() if last_run else None,
+                    "total_processed": sum(s.total_processed or 0 for s in states),
                     "interval_seconds": Config.CONSUMER_INTERVAL_SECONDS,
+                    "modules": {
+                        s.module: {
+                            "prefix": s.current_prefix,
+                            "offset": s.current_offset,
+                            "cycles": s.cycle_count,
+                            "processed": s.total_processed,
+                            "last_run_at": s.last_run_at.isoformat() if s.last_run_at else None,
+                        } for s in states
+                    },
                 }
             else:
                 services["consumer"] = {"status": "not_initialized"}

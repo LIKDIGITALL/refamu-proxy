@@ -277,6 +277,13 @@ class Patient(db.Model):
     address = db.Column(db.Text)
     citizenship = db.Column(db.String(100), default="TOGO")
 
+    # Géolocalisation (découpage administratif togolais)
+    region = db.Column(db.String(100), index=True)
+    prefecture = db.Column(db.String(100), index=True)
+    commune = db.Column(db.String(100), index=True)
+    ville = db.Column(db.String(100))
+    quartier = db.Column(db.String(150))
+
     # Classification / Regime
     regime = db.Column(db.String(20), nullable=False, default="cnss", index=True)
     is_tns = db.Column(db.Boolean, default=False)
@@ -610,3 +617,44 @@ class CardamuDBConfig(db.Model):
             user=self.db_user,
             password=self.db_password
         )
+
+
+# ---------------------------------------------------------------------------
+# Découpage administratif togolais (référentiel pour autocomplétion)
+# ---------------------------------------------------------------------------
+
+class Region(db.Model):
+    __tablename__ = "regions"
+
+    id = db.Column(db.Integer, primary_key=True)
+    code = db.Column(db.String(10), unique=True, nullable=False, index=True)
+    name = db.Column(db.String(100), unique=True, nullable=False)
+
+    prefectures = db.relationship("Prefecture", back_populates="region", cascade="all, delete-orphan")
+
+
+class Prefecture(db.Model):
+    __tablename__ = "prefectures"
+
+    id = db.Column(db.Integer, primary_key=True)
+    code = db.Column(db.String(10), unique=True, nullable=False, index=True)
+    name = db.Column(db.String(100), nullable=False)
+    region_id = db.Column(db.Integer, db.ForeignKey("regions.id"), nullable=False, index=True)
+
+    region = db.relationship("Region", back_populates="prefectures")
+    communes = db.relationship("Commune", back_populates="prefecture", cascade="all, delete-orphan")
+
+    __table_args__ = (db.UniqueConstraint("name", "region_id", name="uq_prefecture_name_region"),)
+
+
+class Commune(db.Model):
+    __tablename__ = "communes"
+
+    id = db.Column(db.Integer, primary_key=True)
+    code = db.Column(db.String(10), unique=True, nullable=False, index=True)
+    name = db.Column(db.String(150), nullable=False)
+    prefecture_id = db.Column(db.Integer, db.ForeignKey("prefectures.id"), nullable=False, index=True)
+
+    prefecture = db.relationship("Prefecture", back_populates="communes")
+
+    __table_args__ = (db.UniqueConstraint("name", "prefecture_id", name="uq_commune_name_prefecture"),)

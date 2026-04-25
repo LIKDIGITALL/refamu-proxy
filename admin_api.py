@@ -333,6 +333,8 @@ def _patient_to_dict(p):
         "birth_place": p.birth_place, "sex": p.sex,
         "phone": p.phone, "email": p.email, "address": p.address,
         "citizenship": p.citizenship,
+        "region": p.region, "prefecture": p.prefecture, "commune": p.commune,
+        "ville": p.ville, "quartier": p.quartier,
         "regime": p.regime, "is_tns": p.is_tns,
         "branch": p.branch, "branch_code": p.branch_code,
         "profile": p.profile, "profile_code": p.profile_code,
@@ -2056,6 +2058,7 @@ def import_patients():
             for field in [
                 "first_name", "last_name", "full_name", "birth_date", "birth_place",
                 "sex", "phone", "email", "address", "citizenship",
+                "region", "prefecture", "commune", "ville", "quartier",
                 "is_tns", "branch", "branch_code", "profile", "profile_code",
                 "amu_profile", "member_type",
                 "card_number", "card_type", "insurance_number",
@@ -2078,6 +2081,7 @@ def import_patients():
             for field in [
                 "first_name", "last_name", "full_name", "birth_date", "birth_place",
                 "sex", "phone", "email", "address", "citizenship",
+                "region", "prefecture", "commune", "ville", "quartier",
                 "is_tns", "branch", "branch_code", "profile", "profile_code",
                 "amu_profile", "member_type",
                 "card_number", "card_type", "insurance_number",

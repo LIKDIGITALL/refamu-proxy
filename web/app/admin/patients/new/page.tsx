@@ -18,6 +18,11 @@ interface Patient {
   email?: string;
   address?: string;
   citizenship?: string;
+  region?: string;
+  prefecture?: string;
+  commune?: string;
+  ville?: string;
+  quartier?: string;
   regime?: string;
   is_tns?: boolean;
   branch?: string;
@@ -50,12 +55,23 @@ const MEMBER_TYPES = [
   { value: 'O', label: 'Autre' },
 ];
 
+interface AdminDivision {
+  id: number;
+  code: string;
+  name: string;
+}
+
 export default function PatientFormPage() {
   const router = useRouter();
   const { user } = useAdminAuth();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+
+  // Découpage administratif togolais (chargé depuis l'API)
+  const [regions, setRegions] = useState<AdminDivision[]>([]);
+  const [prefectures, setPrefectures] = useState<AdminDivision[]>([]);
+  const [communes, setCommunes] = useState<AdminDivision[]>([]);
 
   const [patient, setPatient] = useState<Patient>({
     amu_number: '',
@@ -68,6 +84,11 @@ export default function PatientFormPage() {
     email: '',
     address: '',
     citizenship: 'TOGO',
+    region: '',
+    prefecture: '',
+    commune: '',
+    ville: '',
+    quartier: '',
     regime: 'cnss',
     is_tns: false,
     branch: '',
@@ -90,6 +111,41 @@ export default function PatientFormPage() {
 
   const handleChange = (field: keyof Patient, value: string | boolean) => {
     setPatient(prev => ({ ...prev, [field]: value }));
+  };
+
+  // Charge les régions au montage
+  useEffect(() => {
+    adminApi.get('/api/v2/db/regions')
+      .then(r => setRegions(r.data?.data?.items || []))
+      .catch(() => setRegions([]));
+  }, []);
+
+  // Charge les préfectures quand la région change
+  useEffect(() => {
+    if (!patient.region) { setPrefectures([]); return; }
+    const region = regions.find(r => r.name === patient.region);
+    if (!region) { setPrefectures([]); return; }
+    adminApi.get(`/api/v2/db/regions/${region.id}/prefectures`)
+      .then(r => setPrefectures(r.data?.data?.items || []))
+      .catch(() => setPrefectures([]));
+  }, [patient.region, regions]);
+
+  // Charge les communes quand la préfecture change
+  useEffect(() => {
+    if (!patient.prefecture) { setCommunes([]); return; }
+    const prefecture = prefectures.find(p => p.name === patient.prefecture);
+    if (!prefecture) { setCommunes([]); return; }
+    adminApi.get(`/api/v2/db/prefectures/${prefecture.id}/communes`)
+      .then(r => setCommunes(r.data?.data?.items || []))
+      .catch(() => setCommunes([]));
+  }, [patient.prefecture, prefectures]);
+
+  // Cascade reset : changer région réinitialise préfecture et commune
+  const handleRegionChange = (value: string) => {
+    setPatient(prev => ({ ...prev, region: value, prefecture: '', commune: '' }));
+  };
+  const handlePrefectureChange = (value: string) => {
+    setPatient(prev => ({ ...prev, prefecture: value, commune: '' }));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -123,6 +179,11 @@ export default function PatientFormPage() {
           email: patient.email || null,
           address: patient.address || null,
           citizenship: patient.citizenship || null,
+          region: patient.region || null,
+          prefecture: patient.prefecture || null,
+          commune: patient.commune || null,
+          ville: patient.ville || null,
+          quartier: patient.quartier || null,
           regime: patient.regime || 'cnss',
           is_tns: patient.is_tns || false,
           branch: patient.branch || null,
@@ -465,6 +526,102 @@ export default function PatientFormPage() {
                 rows={2}
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 placeholder="Adresse complète"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Géolocalisation */}
+        <div>
+          <h2 className="text-lg font-semibold text-gray-900 mb-4">Géolocalisation</h2>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Région
+              </label>
+              <select
+                aria-label="Région"
+                value={patient.region}
+                onChange={(e) => handleRegionChange(e.target.value)}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="">Sélectionner</option>
+                {regions.map(r => (
+                  <option key={r.id} value={r.name}>{r.name}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Préfecture
+              </label>
+              <select
+                aria-label="Préfecture"
+                value={patient.prefecture}
+                onChange={(e) => handlePrefectureChange(e.target.value)}
+                disabled={!patient.region}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-50 disabled:text-gray-400"
+              >
+                <option value="">{patient.region ? 'Sélectionner' : 'Choisir une région d\'abord'}</option>
+                {prefectures.map(p => (
+                  <option key={p.id} value={p.name}>{p.name}</option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Commune
+              </label>
+              {communes.length > 0 ? (
+                <select
+                  aria-label="Commune"
+                  value={patient.commune}
+                  onChange={(e) => handleChange('commune', e.target.value)}
+                  disabled={!patient.prefecture}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-50 disabled:text-gray-400"
+                >
+                  <option value="">Sélectionner</option>
+                  {communes.map(c => (
+                    <option key={c.id} value={c.name}>{c.name}</option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={patient.commune}
+                  onChange={(e) => handleChange('commune', e.target.value)}
+                  disabled={!patient.prefecture}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-gray-50 disabled:text-gray-400"
+                  placeholder={patient.prefecture ? 'Commune (saisie libre)' : 'Choisir une préfecture'}
+                />
+              )}
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Ville
+              </label>
+              <input
+                type="text"
+                value={patient.ville}
+                onChange={(e) => handleChange('ville', e.target.value)}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                placeholder="Lomé"
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Quartier
+              </label>
+              <input
+                type="text"
+                value={patient.quartier}
+                onChange={(e) => handleChange('quartier', e.target.value)}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                placeholder="Tokoin Casablanca"
               />
             </div>
           </div>

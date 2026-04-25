@@ -10,6 +10,8 @@ build/
 
 # Environment
 .env
+.env.dev
+.env.local
 
 # Logs
 *.log

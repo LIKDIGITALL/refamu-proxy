@@ -17,7 +17,7 @@ services:
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-prestaplus}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB:-prestaplus}
+      POSTGRES_DB: ${POSTGRES_DB:-refamu}
     volumes:
       - pgdata:/var/lib/postgresql/data
     networks:
@@ -39,7 +39,7 @@ services:
         condition: service_healthy
     environment:
       - PRESTAPLUS_BASE_URL=${PRESTAPLUS_BASE_URL}
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-prestaplus}:${POSTGRES_PASSWORD}@refamu-postgres:5432/${POSTGRES_DB:-prestaplus}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-prestaplus}:${POSTGRES_PASSWORD}@refamu-postgres:5432/${POSTGRES_DB:-refamu}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY}
       - JWT_ACCESS_TOKEN_EXPIRES=${JWT_ACCESS_TOKEN_EXPIRES:-3600}
       - JWT_REFRESH_TOKEN_EXPIRES=${JWT_REFRESH_TOKEN_EXPIRES:-2592000}
@@ -81,7 +81,7 @@ services:
     command: []
     environment:
       - PRESTAPLUS_BASE_URL=${PRESTAPLUS_BASE_URL}
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-prestaplus}:${POSTGRES_PASSWORD}@refamu-postgres:5432/${POSTGRES_DB:-prestaplus}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-prestaplus}:${POSTGRES_PASSWORD}@refamu-postgres:5432/${POSTGRES_DB:-refamu}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY}
       - CONSUMER_INTERVAL_SECONDS=${CONSUMER_INTERVAL_SECONDS:-300}
       - CONSUMER_BATCH_SIZE=${CONSUMER_BATCH_SIZE:-10}
@@ -117,7 +117,7 @@ services:
       refamu-postgres:
         condition: service_healthy
     environment:
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-prestaplus}:${POSTGRES_PASSWORD}@refamu-postgres:5432/${POSTGRES_DB:-prestaplus}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-prestaplus}:${POSTGRES_PASSWORD}@refamu-postgres:5432/${POSTGRES_DB:-refamu}
       - RABBITMQ_HOST=${RABBITMQ_HOST}
       - RABBITMQ_PORT=${RABBITMQ_PORT:-5672}
       - RABBITMQ_USER=${RABBITMQ_USER}
@@ -142,7 +142,7 @@ services:
       refamu-postgres:
         condition: service_healthy
     environment:
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-prestaplus}:${POSTGRES_PASSWORD}@refamu-postgres:5432/${POSTGRES_DB:-prestaplus}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-prestaplus}:${POSTGRES_PASSWORD}@refamu-postgres:5432/${POSTGRES_DB:-refamu}
       - RABBITMQ_HOST=${RABBITMQ_HOST}
       - RABBITMQ_PORT=${RABBITMQ_PORT:-5672}
       - RABBITMQ_USER=${RABBITMQ_USER}
@@ -176,7 +176,7 @@ services:
       refamu-postgres:
         condition: service_healthy
     environment:
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-prestaplus}:${POSTGRES_PASSWORD}@refamu-postgres:5432/${POSTGRES_DB:-prestaplus}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-prestaplus}:${POSTGRES_PASSWORD}@refamu-postgres:5432/${POSTGRES_DB:-refamu}
       - RABBITMQ_HOST=${RABBITMQ_HOST}
       - RABBITMQ_PORT=${RABBITMQ_PORT:-5672}
       - RABBITMQ_USER=${RABBITMQ_USER}

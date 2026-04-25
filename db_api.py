@@ -11,7 +11,7 @@ from datetime import datetime
 
 from extensions import db
 from decorators import jwt_or_api_key_required, apply_publish_filter
-from models import ActeMedical, ProduitPharmaceutique, Tarif, ConsumerState, SearchLog, SejourHospitalier, Prestataire, Prescripteur, TypePrestataire, Patient, Disease, AldRef
+from models import ActeMedical, ProduitPharmaceutique, Tarif, ConsumerState, SearchLog, SejourHospitalier, Prestataire, Prescripteur, TypePrestataire, Patient, Disease, AldRef, Region, Prefecture, Commune
 
 db_bp = Blueprint("db_api", __name__, url_prefix="/api/v2/db")
 
@@ -1079,6 +1079,11 @@ def _patient_to_dict(p):
         "email": p.email,
         "address": p.address,
         "citizenship": p.citizenship,
+        "region": p.region,
+        "prefecture": p.prefecture,
+        "commune": p.commune,
+        "ville": p.ville,
+        "quartier": p.quartier,
         "regime": p.regime,
         "is_tns": p.is_tns,
         "branch": p.branch,
@@ -1434,3 +1439,89 @@ def get_ald(code):
     if ald.disease:
         data["disease"] = _disease_to_dict(ald.disease)
     return _resp(data=data)
+
+
+# ---------------------------------------------------------------------------
+# Découpage administratif togolais (référentiel pour autocomplétion)
+# ---------------------------------------------------------------------------
+
+@db_bp.route("/regions", methods=["GET"])
+@jwt_or_api_key_required
+def list_regions():
+    """Liste les 5 régions du Togo."""
+    items = Region.query.order_by(Region.name).all()
+    return _resp(data={
+        "items": [{"id": r.id, "code": r.code, "name": r.name} for r in items],
+        "total": len(items),
+    })
+
+
+@db_bp.route("/regions/<int:region_id>/prefectures", methods=["GET"])
+@jwt_or_api_key_required
+def list_prefectures_by_region(region_id):
+    """Liste les préfectures d'une région."""
+    region = Region.query.get(region_id)
+    if not region:
+        return _resp(error="Région non trouvée", code=404)
+    items = Prefecture.query.filter_by(region_id=region_id).order_by(Prefecture.name).all()
+    return _resp(data={
+        "region": {"id": region.id, "code": region.code, "name": region.name},
+        "items": [{"id": p.id, "code": p.code, "name": p.name} for p in items],
+        "total": len(items),
+    })
+
+
+@db_bp.route("/prefectures", methods=["GET"])
+@jwt_or_api_key_required
+def list_prefectures():
+    """Liste toutes les préfectures avec leur région (filtrable par ?region_id=)."""
+    region_id = request.args.get("region_id", type=int)
+    q = Prefecture.query
+    if region_id:
+        q = q.filter_by(region_id=region_id)
+    items = q.order_by(Prefecture.name).all()
+    return _resp(data={
+        "items": [
+            {"id": p.id, "code": p.code, "name": p.name,
+             "region": {"id": p.region.id, "code": p.region.code, "name": p.region.name}}
+            for p in items
+        ],
+        "total": len(items),
+    })
+
+
+@db_bp.route("/prefectures/<int:prefecture_id>/communes", methods=["GET"])
+@jwt_or_api_key_required
+def list_communes_by_prefecture(prefecture_id):
+    """Liste les communes d'une préfecture."""
+    prefecture = Prefecture.query.get(prefecture_id)
+    if not prefecture:
+        return _resp(error="Préfecture non trouvée", code=404)
+    items = Commune.query.filter_by(prefecture_id=prefecture_id).order_by(Commune.name).all()
+    return _resp(data={
+        "prefecture": {"id": prefecture.id, "code": prefecture.code, "name": prefecture.name},
+        "items": [{"id": c.id, "code": c.code, "name": c.name} for c in items],
+        "total": len(items),
+    })
+
+
+@db_bp.route("/communes", methods=["GET"])
+@jwt_or_api_key_required
+def list_communes():
+    """Liste toutes les communes (filtrable par ?prefecture_id= ou ?region_id=)."""
+    prefecture_id = request.args.get("prefecture_id", type=int)
+    region_id = request.args.get("region_id", type=int)
+    q = Commune.query
+    if prefecture_id:
+        q = q.filter_by(prefecture_id=prefecture_id)
+    elif region_id:
+        q = q.join(Prefecture).filter(Prefecture.region_id == region_id)
+    items = q.order_by(Commune.name).all()
+    return _resp(data={
+        "items": [
+            {"id": c.id, "code": c.code, "name": c.name,
+             "prefecture": {"id": c.prefecture.id, "code": c.prefecture.code, "name": c.prefecture.name}}
+            for c in items
+        ],
+        "total": len(items),
+    })

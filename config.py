@@ -72,6 +72,7 @@ class Config:
     RATE_LIMIT_MAX_REQUESTS = int(os.getenv("RATE_LIMIT_MAX_REQUESTS", 60))
     RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", 60))
     REQUEST_TIMEOUT = int(os.getenv("REQUEST_TIMEOUT", 15))
+    PRESTAPLUS_VERIFY_SSL = os.getenv("PRESTAPLUS_VERIFY_SSL", "true").lower() == "true"
     LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
     CORS_ORIGINS = os.getenv("CORS_ORIGINS", "*").split(",")
 

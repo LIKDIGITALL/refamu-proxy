@@ -7,7 +7,7 @@ services:
     environment:
       POSTGRES_USER: prestaplus
       POSTGRES_PASSWORD: prestaplus
-      POSTGRES_DB: prestaplus
+      POSTGRES_DB: refamu
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
@@ -33,7 +33,7 @@ services:
       # PrestaPlus target
       - PRESTAPLUS_BASE_URL=https://prestaplus.inam.tg
       # Database
-      - DATABASE_URL=postgresql://prestaplus:prestaplus@refamu-postgres:5432/prestaplus
+      - DATABASE_URL=postgresql://prestaplus:prestaplus@refamu-postgres:5432/refamu
       # JWT — CHANGE IN PRODUCTION
       - JWT_SECRET_KEY=change-me-in-production
       - JWT_ACCESS_TOKEN_EXPIRES=3600
@@ -90,7 +90,7 @@ services:
     command: []
     environment:
       - PRESTAPLUS_BASE_URL=https://prestaplus.inam.tg
-      - DATABASE_URL=postgresql://prestaplus:prestaplus@refamu-postgres:5432/prestaplus
+      - DATABASE_URL=postgresql://prestaplus:prestaplus@refamu-postgres:5432/refamu
       - JWT_SECRET_KEY=change-me-in-production
       - CONSUMER_INTERVAL_SECONDS=30
       - CONSUMER_BATCH_SIZE=50
@@ -190,7 +190,7 @@ services:
       - default
       - rabbitmq_net
     environment:
-      - DATABASE_URL=postgresql://prestaplus:prestaplus@refamu-postgres:5432/prestaplus
+      - DATABASE_URL=postgresql://prestaplus:prestaplus@refamu-postgres:5432/refamu
       - PATIENT_INGEST_HEALTH_PORT=8082
       - BRIDGE_EXCHANGE=siamu.bridge
       - BRIDGE_ENABLED=true

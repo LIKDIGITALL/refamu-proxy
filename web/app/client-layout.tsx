@@ -701,7 +701,7 @@ function LoginInline() {
 
         {/* Welcome */}
         <h1 className="text-2xl font-bold text-gray-900 mb-1">Connexion</h1>
-        <p className="text-sm text-gray-500 mb-8">Connectez-vous pour acceder au referentiel</p>
+        <p className="text-sm text-gray-500 mb-8">Hub des donn&eacute;es de r&eacute;f&eacute;rence de l&apos;AMU</p>
 
         {error && (
           <div className="w-full max-w-sm mb-4 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
