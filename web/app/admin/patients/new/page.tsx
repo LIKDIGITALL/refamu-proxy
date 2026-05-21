@@ -41,6 +41,17 @@ interface Patient {
   is_deceased?: boolean;
   state?: string;
   state_code?: string;
+  eligibility_state?: string;
+  eligibility_block_reason?: string;
+  eligibility_reason?: string;
+  eligibility_checked_at?: string;
+  deactivation_reason?: string;
+  subscription_status?: string;
+  subscription_end_date?: string;
+  supplementary_status?: string;
+  main_insured_subscription_status?: string;
+  main_insured_subscription_end_date?: string;
+  main_insured_supplementary_status?: string;
 }
 
 const REGIMES = [
@@ -107,6 +118,17 @@ export default function PatientFormPage() {
     is_deceased: false,
     state: '',
     state_code: '',
+    eligibility_state: '',
+    eligibility_block_reason: '',
+    eligibility_reason: '',
+    eligibility_checked_at: '',
+    deactivation_reason: '',
+    subscription_status: '',
+    subscription_end_date: '',
+    supplementary_status: '',
+    main_insured_subscription_status: '',
+    main_insured_subscription_end_date: '',
+    main_insured_supplementary_status: '',
   });
 
   const handleChange = (field: keyof Patient, value: string | boolean) => {
@@ -239,6 +261,11 @@ export default function PatientFormPage() {
         email: '',
         address: '',
         citizenship: 'TOGO',
+        region: '',
+        prefecture: '',
+        commune: '',
+        ville: '',
+        quartier: '',
         regime: 'cnss',
         is_tns: false,
         branch: '',
@@ -257,6 +284,17 @@ export default function PatientFormPage() {
         is_deceased: false,
         state: '',
         state_code: '',
+        eligibility_state: '',
+        eligibility_block_reason: '',
+        eligibility_reason: '',
+        eligibility_checked_at: '',
+        deactivation_reason: '',
+        subscription_status: '',
+        subscription_end_date: '',
+        supplementary_status: '',
+        main_insured_subscription_status: '',
+        main_insured_subscription_end_date: '',
+        main_insured_supplementary_status: '',
       });
 
     } catch (err: unknown) {
@@ -315,7 +353,7 @@ export default function PatientFormPage() {
           <p className="text-sm text-gray-500">Créer un nouveau patient dans le système</p>
         </div>
         <div className="px-4 py-3 rounded-lg bg-yellow-50 border border-yellow-200 text-yellow-700">
-          <p>Vous n'avez pas les droits nécessaires pour créer des patients. Veuillez contacter un administrateur.</p>
+          <p>Vous n&apos;avez pas les droits nécessaires pour créer des patients. Veuillez contacter un administrateur.</p>
           <p className="text-sm mt-1">Rôles actuels: {userRoles.join(', ') || 'Aucun'}</p>
         </div>
       </div>
@@ -661,7 +699,7 @@ export default function PatientFormPage() {
 
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
-                Numéro d'assurance
+                Numéro d&apos;assurance
               </label>
               <input
                 type="text"

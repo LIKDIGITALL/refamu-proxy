@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 PATIENT_FIELDS = [
     "amu_number", "first_name", "last_name", "full_name",
     "birth_date", "birth_place", "sex", "phone", "email", "address",
+    "region", "prefecture", "commune", "ville", "quartier",
     "citizenship", "regime", "is_tns", "branch", "branch_code",
     "profile", "profile_code", "amu_profile", "member_type",
     "card_number", "card_type", "insurance_number",
@@ -28,12 +29,26 @@ PATIENT_FIELDS = [
     "main_insured_name", "main_insured_card_number",
     "family_id", "relation", "relation_code",
     "active", "is_deceased", "is_compliant",
+    "eligibility_state", "eligibility_block_reason", "eligibility_reason",
+    "eligibility_checked_at", "deactivation_reason", "subscription_status",
+    "subscription_end_date", "supplementary_status",
+    "main_insured_subscription_status",
+    "main_insured_subscription_end_date",
+    "main_insured_supplementary_status",
     "state", "state_code", "blood_type", "medical_history",
     "extra_info",
 ]
 
 # Compliance-only fields (subset for partial update)
-COMPLIANCE_FIELDS = ["is_compliant", "state", "state_code", "active"]
+COMPLIANCE_FIELDS = [
+    "is_compliant", "state", "state_code", "active",
+    "eligibility_state", "eligibility_block_reason", "eligibility_reason",
+    "eligibility_checked_at", "deactivation_reason", "subscription_status",
+    "subscription_end_date", "supplementary_status",
+    "main_insured_subscription_status",
+    "main_insured_subscription_end_date",
+    "main_insured_supplementary_status",
+]
 
 # Instance filter check function
 def check_instance_filter(payload: dict, source_instance: str) -> tuple[bool, str]:
@@ -106,15 +121,39 @@ MAX_BULK_SIZE = 5000
 FIELD_MAX_LENGTHS = {
     "amu_number": 50, "first_name": 100, "last_name": 100, "full_name": 200,
     "birth_place": 200, "sex": 10, "phone": 50, "email": 150, "address": 500,
+    "region": 100, "prefecture": 100, "commune": 100, "ville": 100,
+    "quartier": 150,
     "citizenship": 100, "regime": 50, "branch": 100, "branch_code": 50,
     "profile": 100, "profile_code": 50, "amu_profile": 100, "member_type": 50,
     "card_number": 50, "card_type": 50, "insurance_number": 50,
     "employer_number": 50, "employer_name": 200,
     "main_insured_name": 200, "main_insured_card_number": 50,
     "family_id": 50, "relation": 100, "relation_code": 50,
+    "eligibility_state": 50, "subscription_status": 50,
+    "supplementary_status": 50, "main_insured_subscription_status": 50,
+    "main_insured_supplementary_status": 50,
     "state": 50, "state_code": 50, "blood_type": 10,
     "source_instance": 100,
 }
+
+
+DATE_FIELDS = {"birth_date", "subscription_end_date", "main_insured_subscription_end_date"}
+DATETIME_FIELDS = {"eligibility_checked_at"}
+
+
+def _coerce_temporal_field(field: str, value):
+    """Convert ISO payload strings to Date/DateTime values for SQLAlchemy."""
+    if not isinstance(value, str):
+        return value
+    try:
+        if field in DATE_FIELDS:
+            from datetime import date
+            return date.fromisoformat(value[:10])
+        if field in DATETIME_FIELDS:
+            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (ValueError, TypeError):
+        return None
+    return value
 
 
 def _patient_to_dict(p) -> dict:
@@ -131,6 +170,11 @@ def _patient_to_dict(p) -> dict:
         "phone": p.phone,
         "email": p.email,
         "address": p.address,
+        "region": p.region,
+        "prefecture": p.prefecture,
+        "commune": p.commune,
+        "ville": p.ville,
+        "quartier": p.quartier,
         "citizenship": p.citizenship,
         "regime": p.regime,
         "is_tns": p.is_tns,
@@ -153,6 +197,17 @@ def _patient_to_dict(p) -> dict:
         "active": p.active,
         "is_deceased": p.is_deceased,
         "is_compliant": p.is_compliant,
+        "eligibility_state": p.eligibility_state,
+        "eligibility_block_reason": p.eligibility_block_reason,
+        "eligibility_reason": p.eligibility_reason,
+        "eligibility_checked_at": p.eligibility_checked_at.isoformat() if p.eligibility_checked_at else None,
+        "deactivation_reason": p.deactivation_reason,
+        "subscription_status": p.subscription_status,
+        "subscription_end_date": p.subscription_end_date.isoformat() if p.subscription_end_date else None,
+        "supplementary_status": p.supplementary_status,
+        "main_insured_subscription_status": p.main_insured_subscription_status,
+        "main_insured_subscription_end_date": p.main_insured_subscription_end_date.isoformat() if p.main_insured_subscription_end_date else None,
+        "main_insured_supplementary_status": p.main_insured_supplementary_status,
         "state": p.state,
         "state_code": p.state_code,
         "blood_type": p.blood_type,
@@ -312,13 +367,7 @@ class PatientIngestHandler:
         for field in PATIENT_FIELDS:
             if field in payload and field != "amu_number":
                 value = payload[field]
-                # Parse date strings
-                if field == "birth_date" and isinstance(value, str):
-                    try:
-                        from datetime import date
-                        value = date.fromisoformat(value)
-                    except (ValueError, TypeError):
-                        value = None
+                value = _coerce_temporal_field(field, value)
                 # Truncate strings exceeding max length
                 if isinstance(value, str) and field in FIELD_MAX_LENGTHS:
                     value = value[:FIELD_MAX_LENGTHS[field]]
@@ -407,7 +456,10 @@ class PatientIngestHandler:
 
         for field in COMPLIANCE_FIELDS:
             if field in payload:
-                setattr(patient, field, payload[field])
+                value = _coerce_temporal_field(field, payload[field])
+                if isinstance(value, str) and field in FIELD_MAX_LENGTHS:
+                    value = value[:FIELD_MAX_LENGTHS[field]]
+                setattr(patient, field, value)
 
         patient.sync_status = "synced"
         patient.last_sync_date = datetime.now(timezone.utc)
@@ -449,6 +501,7 @@ class PatientIngestHandler:
         created = 0
         updated = 0
         errors = []
+        patients = []
 
         for i, patient_data in enumerate(payload):
             try:
@@ -461,8 +514,12 @@ class PatientIngestHandler:
                     })
                 elif result.get("action") == "created":
                     created += 1
+                    if result.get("patient"):
+                        patients.append(result["patient"])
                 else:
                     updated += 1
+                    if result.get("patient"):
+                        patients.append(result["patient"])
             except Exception as e:
                 errors.append({
                     "index": i,
@@ -480,5 +537,6 @@ class PatientIngestHandler:
             "created": created,
             "updated": updated,
             "total": len(payload),
+            "patients": patients,
             "errors": errors if errors else None,
         }

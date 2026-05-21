@@ -15,6 +15,7 @@ import {
   User,
   Phone,
   Mail,
+  MapPin,
   BarChart3,
 } from 'lucide-react';
 import { getPatients, getPatientsCardTypes, getPatientsStats } from '@/lib/api';
@@ -37,6 +38,11 @@ interface Patient {
   phone: string | null;
   email: string | null;
   address: string | null;
+  region: string | null;
+  prefecture: string | null;
+  commune: string | null;
+  ville: string | null;
+  quartier: string | null;
   regime: string;
   is_tns: boolean;
   card_number: string | null;
@@ -50,6 +56,17 @@ interface Patient {
   active: boolean;
   is_deceased: boolean;
   is_compliant: boolean;
+  eligibility_state: string | null;
+  eligibility_block_reason: string | null;
+  eligibility_reason: string | null;
+  eligibility_checked_at: string | null;
+  deactivation_reason: string | null;
+  subscription_status: string | null;
+  subscription_end_date: string | null;
+  supplementary_status: string | null;
+  main_insured_subscription_status: string | null;
+  main_insured_subscription_end_date: string | null;
+  main_insured_supplementary_status: string | null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -91,6 +108,20 @@ function PatientDetailModal({
   }, [onClose]);
 
   const isTns = patient.regime === 'tns';
+  const geoParts = [
+    patient.region,
+    patient.prefecture,
+    patient.commune,
+    patient.ville,
+    patient.quartier,
+  ].filter(Boolean);
+  const eligibilityRows = [
+    ['Eligibilite', patient.eligibility_state],
+    ['Cotisation', patient.subscription_status],
+    ['Fin droits', patient.subscription_end_date],
+    ['Complementaire', patient.supplementary_status],
+    ['Motif', patient.eligibility_block_reason || patient.eligibility_reason || patient.deactivation_reason],
+  ].filter(([, value]) => Boolean(value));
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" onClick={onClose}>
@@ -195,6 +226,32 @@ function PatientDetailModal({
                     <p className="text-sm text-gray-900">{patient.address}</p>
                   </div>
                 )}
+              </div>
+            </div>
+          )}
+
+          {geoParts.length > 0 && (
+            <div className="bg-gray-50 rounded-xl p-4">
+              <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">Localisation</p>
+              <div className="flex items-start gap-2.5">
+                <div className="w-7 h-7 rounded-lg bg-emerald-100 flex items-center justify-center shrink-0 mt-0.5">
+                  <MapPin className="w-3.5 h-3.5 text-emerald-600" />
+                </div>
+                <p className="text-sm text-gray-900">{geoParts.join(' / ')}</p>
+              </div>
+            </div>
+          )}
+
+          {isTns && eligibilityRows.length > 0 && (
+            <div className="bg-gray-50 rounded-xl p-4">
+              <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">Eligibilite TNS</p>
+              <div className="grid grid-cols-2 gap-3">
+                {eligibilityRows.map(([label, value]) => (
+                  <div key={label || ''}>
+                    <p className="text-[10px] text-gray-400 uppercase">{label}</p>
+                    <p className="text-sm font-medium text-gray-900">{value}</p>
+                  </div>
+                ))}
               </div>
             </div>
           )}
@@ -310,17 +367,6 @@ function StatCard({
       )}
     </div>
   );
-}
-
-function sexLabel(s: Record<string, number>) {
-  const parts: string[] = [];
-  if (s['M']) parts.push(`${s['M'].toLocaleString('fr-FR')} H`);
-  if (s['F']) parts.push(`${s['F'].toLocaleString('fr-FR')} F`);
-  const other = Object.entries(s)
-    .filter(([k]) => k !== 'M' && k !== 'F')
-    .reduce((a, [, v]) => a + v, 0);
-  if (other) parts.push(`${other.toLocaleString('fr-FR')} autre`);
-  return parts.join(' / ');
 }
 
 function StatsSection({ regime }: { regime: 'cnss' | 'tns' }) {

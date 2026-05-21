@@ -317,6 +317,19 @@ class Patient(db.Model):
     state = db.Column(db.String(50))
     state_code = db.Column(db.String(20))
 
+    # Eligibilite TNS
+    eligibility_state = db.Column(db.String(50), nullable=True)
+    eligibility_block_reason = db.Column(db.Text, nullable=True)
+    eligibility_reason = db.Column(db.Text, nullable=True)
+    eligibility_checked_at = db.Column(db.DateTime, nullable=True)
+    deactivation_reason = db.Column(db.Text, nullable=True)
+    subscription_status = db.Column(db.String(50), nullable=True)
+    subscription_end_date = db.Column(db.Date, nullable=True)
+    supplementary_status = db.Column(db.String(50), nullable=True)
+    main_insured_subscription_status = db.Column(db.String(50), nullable=True)
+    main_insured_subscription_end_date = db.Column(db.Date, nullable=True)
+    main_insured_supplementary_status = db.Column(db.String(50), nullable=True)
+
     # Medical
     blood_type = db.Column(db.String(5))
     medical_history = db.Column(db.Text)

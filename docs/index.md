@@ -33,6 +33,7 @@ REFAMU Server ──────────────────────
 | [API](./api.md) | API REST Flask avec authentification JWT |
 | [Consumer](./consumer.md) | Service de synchronisation des référentiels |
 | [Patient Ingest](./patient-ingest.md) | Réception des patients via RabbitMQ |
+| [Flux patient CARDAMU](./cardamu-patient-flow.md) | Schéma CARDAMU-TNS/CNSS → Proxy → Bridge métier/External |
 | [Bridge Publisher](./bridge-publisher.md) | Publication vers les clients Odoo |
 | [Models](./models.md) | Modèles de base de données SQLAlchemy |
 | [Admin API](./admin-api.md) | API d'administration et de configuration |

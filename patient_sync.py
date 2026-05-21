@@ -49,6 +49,17 @@ CARDAMU_TO_REFAMU_FIELDS = {
     'insured_state': 'state',
     'insured_state_code': 'state_code',
     'is_compliant': 'is_compliant',
+    'eligibility_state': 'eligibility_state',
+    'eligibility_block_reason': 'eligibility_block_reason',
+    'eligibility_reason': 'eligibility_reason',
+    'eligibility_checked_at': 'eligibility_checked_at',
+    'deactivation_reason': 'deactivation_reason',
+    'subscription_status': 'subscription_status',
+    'subscription_end_date': 'subscription_end_date',
+    'supplementary_status': 'supplementary_status',
+    'main_insured_subscription_status': 'main_insured_subscription_status',
+    'main_insured_subscription_end_date': 'main_insured_subscription_end_date',
+    'main_insured_supplementary_status': 'main_insured_supplementary_status',
     'active': 'active',
     'request_date': 'request_date',
 }
@@ -88,28 +99,70 @@ def fetch_patients_from_cardamu(
 
     with get_cardamu_connection(config) as conn:
         with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute("""
+                SELECT column_name
+                 FROM information_schema.columns
+                 WHERE table_name = 'siamu_card_data'
+                   AND table_schema = ANY(current_schemas(false))
+            """)
+            available_columns = {row['column_name'] for row in cur.fetchall()}
+            select_columns = [
+                'card_number', 'first_name', 'last_name', 'sex',
+                'birth_date', 'birth_place', 'phone', 'email', 'address',
+                'nationality', 'region', 'prefecture', 'commune', 'ville',
+                'quartier', 'insurance_number', 'employer_number',
+                'employer_name', 'main_insured_name',
+                'main_insured_card_number', 'card_type', 'profile',
+                'profile_code', 'insured_state', 'insured_state_code',
+                'is_compliant', 'eligibility_state',
+                'eligibility_block_reason', 'eligibility_reason',
+                'eligibility_checked_at', 'deactivation_reason',
+                'subscription_status', 'subscription_end_date',
+                'supplementary_status', 'main_insured_subscription_status',
+                'main_insured_subscription_end_date',
+                'main_insured_supplementary_status',
+                'active', 'request_date',
+            ]
+            selected_columns = [
+                column for column in select_columns
+                if column in available_columns
+            ]
+            missing_geo_columns = [
+                column for column in (
+                    'region', 'prefecture', 'commune', 'ville', 'quartier'
+                )
+                if column not in available_columns
+            ]
+            if missing_geo_columns:
+                logger.warning(
+                    "[patient_sync] CARDAMU siamu_card_data missing "
+                    "geolocation column(s): %s",
+                    ", ".join(missing_geo_columns),
+                )
+
             # Build query with optional date filters
             query = """
-                SELECT
-                    card_number, first_name, last_name, sex,
-                    birth_date, birth_place, phone, email, address,
-                    nationality, insurance_number, employer_number,
-                    employer_name, main_insured_name, main_insured_card_number,
-                    card_type, profile, profile_code, insured_state,
-                    insured_state_code, is_compliant, active, request_date
+                SELECT %s
                 FROM siamu_card_data
                 WHERE card_number IS NOT NULL
-            """
+            """ % ", ".join(selected_columns)
 
             params = []
-            if date_from:
+            can_filter_by_request_date = 'request_date' in available_columns
+            if date_from and can_filter_by_request_date:
                 query += " AND request_date >= %s"
                 params.append(date_from.date() if isinstance(date_from, datetime) else date_from)
-            if date_to:
+            if date_to and can_filter_by_request_date:
                 query += " AND request_date <= %s"
                 params.append(date_to.date() if isinstance(date_to, datetime) else date_to)
+            if (date_from or date_to) and not can_filter_by_request_date:
+                logger.warning(
+                    "[patient_sync] CARDAMU siamu_card_data missing "
+                    "request_date column; date filters ignored"
+                )
 
-            query += " ORDER BY request_date DESC LIMIT %s"
+            order_column = 'request_date' if can_filter_by_request_date else 'card_number'
+            query += f" ORDER BY {order_column} DESC LIMIT %s"
             params.append(limit)
 
             cur.execute(query, params)
@@ -120,7 +173,11 @@ def fetch_patients_from_cardamu(
                 patient = dict(row)
 
                 # Convert date fields
-                for date_field in ['birth_date', 'request_date']:
+                for date_field in [
+                    'birth_date', 'request_date', 'eligibility_checked_at',
+                    'subscription_end_date',
+                    'main_insured_subscription_end_date',
+                ]:
                     if patient.get(date_field) and isinstance(patient[date_field], datetime):
                         patient[date_field] = patient[date_field].date()
 

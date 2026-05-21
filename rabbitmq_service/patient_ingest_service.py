@@ -277,12 +277,77 @@ class PatientIngestService:
         action = response.get("action", "")
         patient_data = response.get("patient")
         patient_id = response.get("patient_id")
+        patient_records = response.get("patients") or []
 
         # Only publish for create/update actions with patient data
-        if action in ("imported",) or not patient_data:
+        if not patient_data and not patient_records:
             return
 
         try:
+            def _bridge_patient_record(data: dict, external_id):
+                return {
+                    'external_id': str(external_id),
+                    'name': data.get('amu_number', ''),
+                    'first_name': data.get('first_name', ''),
+                    'last_name': data.get('last_name', ''),
+                    'full_name': data.get('full_name', ''),
+                    'birth_date': data.get('birth_date') or False,
+                    'birth_place': data.get('birth_place', ''),
+                    'sex': data.get('sex', ''),
+                    'phone': data.get('phone', ''),
+                    'email': data.get('email', ''),
+                    'address': data.get('address', ''),
+                    'region': data.get('region', ''),
+                    'prefecture': data.get('prefecture', ''),
+                    'commune': data.get('commune', ''),
+                    'ville': data.get('ville', ''),
+                    'quartier': data.get('quartier', ''),
+                    'citizenship': data.get('citizenship', ''),
+                    'card_number': data.get('card_number', ''),
+                    'card_type': data.get('card_type', ''),
+                    'insurance_number': data.get('insurance_number', ''),
+                    'amu_profile': data.get('amu_profile', ''),
+                    'profile': data.get('profile', ''),
+                    'profile_code': data.get('profile_code', ''),
+                    'branch': data.get('branch', ''),
+                    'branch_code': data.get('branch_code', ''),
+                    'member_type': data.get('member_type', ''),
+                    'regime': data.get('regime', 'cnss'),
+                    'is_tns': data.get('is_tns', False),
+                    'state': data.get('state', ''),
+                    'state_code': data.get('state_code', ''),
+                    'active': data.get('active', True),
+                    'is_deceased': data.get('is_deceased', False),
+                    'is_compliant': data.get('is_compliant', False),
+                    'eligibility_state': data.get('eligibility_state', ''),
+                    'eligibility_block_reason': data.get('eligibility_block_reason', ''),
+                    'eligibility_reason': data.get('eligibility_reason', ''),
+                    'eligibility_checked_at': data.get('eligibility_checked_at') or False,
+                    'deactivation_reason': data.get('deactivation_reason', ''),
+                    'subscription_status': data.get('subscription_status', ''),
+                    'subscription_end_date': data.get('subscription_end_date') or False,
+                    'supplementary_status': data.get('supplementary_status', ''),
+                    'main_insured_subscription_status': data.get('main_insured_subscription_status', ''),
+                    'main_insured_subscription_end_date': data.get('main_insured_subscription_end_date') or False,
+                    'main_insured_supplementary_status': data.get('main_insured_supplementary_status', ''),
+                    'employer_number': data.get('employer_number', ''),
+                    'employer_name': data.get('employer_name', ''),
+                    'main_insured_name': data.get('main_insured_name', ''),
+                    'main_insured_card_number': data.get('main_insured_card_number', ''),
+                    'family_id': data.get('family_id') or 0,
+                    'relation': data.get('relation', ''),
+                    'relation_code': data.get('relation_code', ''),
+                }
+
+            records = (
+                [_bridge_patient_record(patient_data, patient_id)]
+                if patient_data
+                else [
+                    _bridge_patient_record(data, data.get('id'))
+                    for data in patient_records
+                ]
+            )
+
             # Build bridge refdata message matching the format expected by
             # ReferenceDataHandler.on_refdata_synced in siamu_bridge
             bridge_message = {
@@ -290,43 +355,7 @@ class PatientIngestService:
                 'routing_key': 'refdata.patient.synced',
                 'payload': {
                     'entity_type': 'patient',
-                    'records': [{
-                        'external_id': str(patient_id),
-                        'name': patient_data.get('amu_number', ''),
-                        'first_name': patient_data.get('first_name', ''),
-                        'last_name': patient_data.get('last_name', ''),
-                        'full_name': patient_data.get('full_name', ''),
-                        'birth_date': patient_data.get('birth_date') or False,
-                        'birth_place': patient_data.get('birth_place', ''),
-                        'sex': patient_data.get('sex', ''),
-                        'phone': patient_data.get('phone', ''),
-                        'email': patient_data.get('email', ''),
-                        'address': patient_data.get('address', ''),
-                        'citizenship': patient_data.get('citizenship', ''),
-                        'card_number': patient_data.get('card_number', ''),
-                        'card_type': patient_data.get('card_type', ''),
-                        'insurance_number': patient_data.get('insurance_number', ''),
-                        'amu_profile': patient_data.get('amu_profile', ''),
-                        'profile': patient_data.get('profile', ''),
-                        'profile_code': patient_data.get('profile_code', ''),
-                        'branch': patient_data.get('branch', ''),
-                        'branch_code': patient_data.get('branch_code', ''),
-                        'member_type': patient_data.get('member_type', ''),
-                        'regime': patient_data.get('regime', 'cnss'),
-                        'is_tns': patient_data.get('is_tns', False),
-                        'state': patient_data.get('state', ''),
-                        'state_code': patient_data.get('state_code', ''),
-                        'active': patient_data.get('active', True),
-                        'is_deceased': patient_data.get('is_deceased', False),
-                        'is_compliant': patient_data.get('is_compliant', False),
-                        'employer_number': patient_data.get('employer_number', ''),
-                        'employer_name': patient_data.get('employer_name', ''),
-                        'main_insured_name': patient_data.get('main_insured_name', ''),
-                        'main_insured_card_number': patient_data.get('main_insured_card_number', ''),
-                        'family_id': patient_data.get('family_id') or 0,
-                        'relation': patient_data.get('relation', ''),
-                        'relation_code': patient_data.get('relation_code', ''),
-                    }],
+                    'records': records,
                 },
             }
 
@@ -335,7 +364,7 @@ class PatientIngestService:
                 'refdata.patient.synced',
                 bridge_message,
             )
-            amu = patient_data.get('amu_number', '')
+            amu = patient_data.get('amu_number', '') if patient_data else f"{len(records)} patients"
             if result.get('success'):
                 logger.info(
                     f"Bridge: published patient {amu} "

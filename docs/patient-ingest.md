@@ -6,8 +6,10 @@ Le **Patient Ingest** est un service qui réceptionne les patients depuis Rabbit
 
 ## Architecture
 
+Voir aussi le schéma complet CARDAMU-TNS/CNSS → Proxy → Bridge métier/External dans [Flux patient CARDAMU](./cardamu-patient-flow.md).
+
 ```
-RabbitMQ (CARDAMU)
+RabbitMQ (CARDAMU-TNS / CARDAMU-CNSS)
        │
        ▼ (routing key: patient.sync.*)
 Patient Ingest Handler
@@ -18,6 +20,9 @@ Patient Ingest Handler
        │
        ▼
 REFAMU Server (patients table)
+       │
+       ▼ (routing key: refdata.patient.synced)
+siamu.bridge → Bridge métier / External
 ```
 
 ## Routing Keys
@@ -27,7 +32,7 @@ REFAMU Server (patients table)
 | Upsert | `patient.sync.upsert` | Créer ou modifier un patient |
 | Delete | `patient.sync.delete` | Désactiver un patient |
 | Compliance | `patient.sync.compliance` | Mettre à jour le statut de conformité |
-| Import | `patient.sync.import` | Import de masse |
+| Import | `patient.bulk.import` | Import de masse |
 
 ## Instance Filter
 
@@ -63,11 +68,22 @@ Désactive un patient (soft delete) en mettant `active = false`.
 
 ### Compliance
 
-Met à jour uniquement les champs de conformité:
+Met à jour uniquement les champs de conformité/éligibilité:
 - `is_compliant`
 - `state`
 - `state_code`
 - `active`
+- `eligibility_state`
+- `eligibility_block_reason`
+- `eligibility_reason`
+- `eligibility_checked_at`
+- `deactivation_reason`
+- `subscription_status`
+- `subscription_end_date`
+- `supplementary_status`
+- `main_insured_subscription_status`
+- `main_insured_subscription_end_date`
+- `main_insured_supplementary_status`
 
 ### Import
 

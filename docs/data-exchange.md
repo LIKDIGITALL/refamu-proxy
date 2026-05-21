@@ -86,6 +86,11 @@ VHost:    refamu
 | `phone` | string | 50 | | Téléphone |
 | `email` | string | 200 | | Email |
 | `address` | text | — | | Adresse |
+| `region` | string | 100 | | Région |
+| `prefecture` | string | 100 | | Préfecture |
+| `commune` | string | 100 | | Commune |
+| `ville` | string | 100 | | Ville |
+| `quartier` | string | 150 | | Quartier |
 | `citizenship` | string | 100 | | Nationalité (défaut: `TOGO`) |
 | **Régime / Classification** |||||
 | `regime` | string | 20 | | Code régime (`cnss`, `tns`, etc.) |
@@ -115,6 +120,17 @@ VHost:    refamu
 | `is_compliant` | boolean | — | | Conforme |
 | `state` | string | 50 | | État |
 | `state_code` | string | 20 | | Code état |
+| `eligibility_state` | string | 50 | | État d'éligibilité TNS |
+| `eligibility_block_reason` | text | — | | Motif de blocage d'éligibilité |
+| `eligibility_reason` | text | — | | Détail d'éligibilité |
+| `eligibility_checked_at` | datetime | — | | Date du dernier contrôle d'éligibilité |
+| `deactivation_reason` | text | — | | Motif de désactivation |
+| `subscription_status` | string | 50 | | Statut de cotisation TNS |
+| `subscription_end_date` | date | — | | Date de fin de droits TNS |
+| `supplementary_status` | string | 50 | | Statut complémentaire TNS |
+| `main_insured_subscription_status` | string | 50 | | Statut cotisation assuré principal |
+| `main_insured_subscription_end_date` | date | — | | Fin de droits assuré principal |
+| `main_insured_supplementary_status` | string | 50 | | Statut complémentaire assuré principal |
 | **Médical** |||||
 | `blood_type` | string | 5 | | Groupe sanguin |
 | `medical_history` | text | — | | Antécédents médicaux |
