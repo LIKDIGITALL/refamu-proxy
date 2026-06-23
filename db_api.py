@@ -12,6 +12,7 @@ from datetime import datetime
 from extensions import db
 from decorators import jwt_or_api_key_required, apply_publish_filter
 from models import ActeMedical, ProduitPharmaceutique, Tarif, ConsumerState, SearchLog, SejourHospitalier, Prestataire, Prescripteur, TypePrestataire, Patient, Disease, AldRef, Region, Prefecture, Commune
+from price_dimension_utils import resolve_price_dimensions
 
 db_bp = Blueprint("db_api", __name__, url_prefix="/api/v2/db")
 
@@ -65,11 +66,12 @@ def _resp(data=None, message="OK", error=None, code=200, meta=None):
 
 
 def _tarif_to_dict(t):
+    dims = resolve_price_dimensions(t.type_prestataire)
     return {
         "id": t.id,
         "entity_type": t.entity_type or "",
         "entity_code": t.entity_code or "",
-        "level_reference": t.type_prestataire or "",
+        **dims,
         "base_price": float(t.base_remboursement) if t.base_remboursement else 0.0,
         "rate": _safe_float(t.taux_remboursement),
         "inam_share": float(t.part_inam) if t.part_inam else 0.0,
@@ -466,10 +468,10 @@ def _parse_room_beds(salle):
 
 def _sejour_to_dict(s):
     room_min, room_max = _parse_room_beds(s.salle_hospitalisation)
+    dims = resolve_price_dimensions(s.type_prestataire)
     return {
         "id": s.id,
-        "level": s.type_prestataire or "",
-        "level_reference": s.type_prestataire or "",
+        **dims,
         "room_type": s.salle_hospitalisation or "",
         "room_name": s.salle_hospitalisation or "",
         "room_min": room_min,

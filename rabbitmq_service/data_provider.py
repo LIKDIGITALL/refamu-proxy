@@ -546,22 +546,8 @@ class DataProvider:
         total = q.count()
         items = q.offset((page - 1) * page_size).limit(page_size).all()
 
-        # Build case-insensitive name → niveau_soins mapping
-        tp_name_to_level = {}
-        for tp in TypePrestataire.query.all():
-            tp_name_to_level[tp.nom.upper().strip()] = tp.niveau_soins
-
-        def _sejour_with_level(s):
-            d = _sejour_to_dict(s)
-            # Resolve type_prestataire name → niveau_soins
-            raw = d.get("level_reference", "")
-            d["level_reference"] = tp_name_to_level.get(
-                raw.upper().strip() if isinstance(raw, str) else raw, raw
-            )
-            return d
-
         return {
-            "items": [_sejour_with_level(s) for s in items],
+            "items": [_sejour_to_dict(s) for s in items],
             "total": total, "page": page, "page_size": page_size,
             "total_pages": max(1, (total + page_size - 1) // page_size),
         }
@@ -1220,11 +1206,13 @@ class DataProvider:
         for t in a.tarifs_prestataire:
             if not t.actif:
                 continue
+            from price_dimension_utils import resolve_price_dimensions
+            dims = resolve_price_dimensions(t.type_prestataire)
             prices.append({
                 "id": t.id,
                 "entity_type": "acte",
                 "entity_code": a.code or "",
-                "level_reference": t.type_prestataire or "",
+                **dims,
                 "base_price": float(t.base_remboursement) if t.base_remboursement else 0.0,
                 "rate": float(t.taux_prise_en_charge) if t.taux_prise_en_charge else 0.0,
                 "inam_share": 0.0,
@@ -1297,14 +1285,22 @@ class DataProvider:
 
     @staticmethod
     def _export_tns_actes(params):
-        from tns.models import TnsActe
+        from tns.models import TnsActe, TnsCategory
 
         page = max(1, int(params.get("page", 1)))
         page_size = min(5000, max(1, int(params.get("page_size", 1000))))
 
+        hospitalisation_category_ids = [
+            c.id for c in TnsCategory.query.filter_by(type="HOSPITALISATION").all()
+        ]
+
         q = TnsActe.query.filter_by(
             publish_status="published", is_section_header=False, actif=True
-        ).order_by(TnsActe.code)
+        )
+        if hospitalisation_category_ids:
+            q = q.filter(~TnsActe.category_id.in_(hospitalisation_category_ids))
+
+        q = q.order_by(TnsActe.code)
         total = q.count()
         items = q.offset((page - 1) * page_size).limit(page_size).all()
         return {
@@ -1369,13 +1365,13 @@ class DataProvider:
         # Extract start_date from latest tarif
         start_date = tarif.date_debut.isoformat() if tarif and tarif.date_debut else None
 
+        from price_dimension_utils import resolve_price_dimensions
         for tp in types_prestataire:
-            # Resolve name → niveau_soins from types_prestataire table (case-insensitive)
             level_ref = tp_name_to_level.get(tp.upper().strip(), tp) if tp else ""
+            dims = resolve_price_dimensions(tp, niveau_soins=level_ref)
             rows.append({
                 "id": h.id,
-                "level": tp or "",
-                "level_reference": level_ref,
+                **dims,
                 "room_type": h.salle_hospitalisation or "",
                 "room_name": h.salle_hospitalisation or "",
                 "room_min": h.bed_min if h.bed_min is not None else 0,

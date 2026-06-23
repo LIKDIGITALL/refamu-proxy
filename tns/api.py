@@ -765,7 +765,13 @@ def tns_export_actes():
     page_size = min(5000, max(1, request.args.get("page_size", 1000, type=int)))
     actif = request.args.get("actif", "true").lower()
 
+    hospitalisation_category_ids = [
+        c.id for c in TnsCategory.query.filter_by(type="HOSPITALISATION").all()
+    ]
+
     q = TnsActe.query.filter_by(publish_status="published", is_section_header=False)
+    if hospitalisation_category_ids:
+        q = q.filter(~TnsActe.category_id.in_(hospitalisation_category_ids))
     if actif == "true":
         q = q.filter(TnsActe.actif == True)
 

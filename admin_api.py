@@ -127,9 +127,11 @@ def _produit_to_dict(p):
 
 
 def _tarif_to_dict(t):
+    from price_dimension_utils import resolve_price_dimensions
+    dims = resolve_price_dimensions(t.type_prestataire)
     return {
         "id": t.id, "entity_type": t.entity_type, "entity_code": t.entity_code,
-        "level_reference": t.type_prestataire,
+        **dims,
         "base_price": float(t.base_remboursement) if t.base_remboursement else None,
         "rate": t.taux_remboursement,
         "inam_share": float(t.part_inam) if t.part_inam else None,
@@ -163,12 +165,12 @@ def _resolve_level(type_prestataire_name):
 
 def _sejour_to_dict(s):
     from db_api import _parse_room_beds
+    from price_dimension_utils import resolve_price_dimensions
     room_min, room_max = _parse_room_beds(s.salle_hospitalisation)
-    level_name, level_ref = _resolve_level(s.type_prestataire)
+    dims = resolve_price_dimensions(s.type_prestataire)
     return {
         "id": s.id,
-        "level": level_name,
-        "level_reference": level_ref,
+        **dims,
         "room_type": s.salle_hospitalisation or "",
         "room_name": s.salle_hospitalisation or "",
         "room_min": room_min,
