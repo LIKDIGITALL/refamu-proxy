@@ -27,5 +27,10 @@ Thumbs.db
 # Docker
 build-info.json
 
+# Local SSL certificates
+local_ssl/certs/
+
 # Data (large files)
 data/*.xlsx
+
+backups/*.dump

@@ -16,6 +16,41 @@ from models import ActeMedical, ProduitPharmaceutique, Tarif, ConsumerState, Sea
 db_bp = Blueprint("db_api", __name__, url_prefix="/api/v2/db")
 
 
+def resolve_provider_care_level(type_prestataire=None, niveau_soins=None):
+    """Resolve care level using PrestaPlus source of truth.
+
+    Priority is explicit `niveau_soins`, then the `types_prestataire`
+    mapping. The returned fields match the SIAMU bridge provider payload.
+    """
+    explicit = str(niveau_soins or "").strip()
+    type_name = str(type_prestataire or "").strip()
+    if explicit:
+        return {
+            "level": explicit,
+            "ref_level_reference": explicit,
+            "ref_level_name": type_name,
+            "current_level_name": explicit,
+        }
+    if type_name:
+        tp = TypePrestataire.query.filter(
+            func.upper(TypePrestataire.nom) == type_name.upper()
+        ).first()
+        if tp:
+            level = str(tp.niveau_soins)
+            return {
+                "level": level,
+                "ref_level_reference": level,
+                "ref_level_name": tp.nom,
+                "current_level_name": level,
+            }
+    return {
+        "level": "",
+        "ref_level_reference": "",
+        "ref_level_name": type_name,
+        "current_level_name": "",
+    }
+
+
 def _resp(data=None, message="OK", error=None, code=200, meta=None):
     body = {
         "success": code < 400,
@@ -549,6 +584,8 @@ def export_sejours():
 # ---------------------------------------------------------------------------
 
 def _prestataire_to_dict(p):
+    level_info = resolve_provider_care_level(
+        p.type_prestataire, p.niveau_soins)
     return {
         "id": p.id,
         "code": p.code or "",
@@ -556,7 +593,10 @@ def _prestataire_to_dict(p):
         "name": p.nom or "",
         "type": p.type_prestataire or "",
         "sector": p.secteur or "",
-        "level": p.niveau_soins or "",
+        "level": level_info["level"],
+        "ref_level_reference": level_info["ref_level_reference"],
+        "ref_level_name": level_info["ref_level_name"],
+        "current_level_name": level_info["current_level_name"],
         "medical_region": p.region or "",
         "medical_district": p.district_sanitaire or "",
         "status": p.statut or "",

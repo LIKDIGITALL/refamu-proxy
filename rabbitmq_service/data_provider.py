@@ -1738,13 +1738,26 @@ class DataProvider:
 
     @staticmethod
     def _upsert_prestataire(data):
-        from models import Prestataire
+        from models import Prestataire, TypePrestataire
         from extensions import db
         from datetime import datetime
+        from sqlalchemy import func
 
         code = (data.get("code") or "").strip()
         if not code:
             return {"error": "Missing required field: code"}
+
+        def _resolve_niveau_soins(type_prestataire, niveau_soins):
+            explicit = str(niveau_soins or "").strip()
+            if explicit:
+                return explicit
+            type_name = str(type_prestataire or "").strip()
+            if not type_name:
+                return ""
+            tp = TypePrestataire.query.filter(
+                func.upper(TypePrestataire.nom) == type_name.upper()
+            ).first()
+            return str(tp.niveau_soins) if tp else ""
 
         prest = Prestataire.query.filter_by(code=code).first()
         action = "updated"
@@ -1757,7 +1770,11 @@ class DataProvider:
         prest.reference = data.get("reference") or prest.reference
         prest.type_prestataire = data.get("type_prestataire") or prest.type_prestataire
         prest.secteur = data.get("secteur") or prest.secteur
-        prest.niveau_soins = data.get("niveau_soins") or prest.niveau_soins
+        prest.niveau_soins = (
+            data.get("niveau_soins")
+            or prest.niveau_soins
+            or _resolve_niveau_soins(prest.type_prestataire, None)
+        )
         prest.region = data.get("region") or prest.region
         prest.district_sanitaire = data.get("district_sanitaire") or prest.district_sanitaire
         prest.statut = data.get("statut") or prest.statut

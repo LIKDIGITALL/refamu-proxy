@@ -31,6 +31,7 @@ services:
   # ---------- Flask API ----------
   refamu-api:
     image: liksoft/refamu-api:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/amd64}
     restart: unless-stopped
     ports:
       - "${API_PORT:-5001}:5001"
@@ -71,6 +72,7 @@ services:
   # ---------- Consumer (PrestaPlus crawler) ----------
   refamu-crawler:
     image: liksoft/refamu-api:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/amd64}
     restart: unless-stopped
     depends_on:
       refamu-postgres:
@@ -94,6 +96,7 @@ services:
   # ---------- Next.js Web UI ----------
   refamu-web:
     image: liksoft/refamu-web:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/amd64}
     restart: unless-stopped
     ports:
       - "${WEB_PORT:-3200}:3000"
@@ -112,6 +115,7 @@ services:
   
   refamu-rmq-publisher:
     image: liksoft/refamu-publisher:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/amd64}
     restart: unless-stopped
     depends_on:
       refamu-postgres:
@@ -137,6 +141,7 @@ services:
   # ---------- RabbitMQ Consumer (request/reply) ----------
   refamu-rmq-consumer:
     image: liksoft/refamu-consumer:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/amd64}
     restart: unless-stopped
     depends_on:
       refamu-postgres:
@@ -171,6 +176,7 @@ services:
   # ---------- Patient Ingest Consumer (CARDAMU → RefAMU) ----------
   refamu-patient-consumer:
     image: liksoft/refamu-patient-consumer:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/amd64}
     restart: unless-stopped
     depends_on:
       refamu-postgres:

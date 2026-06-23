@@ -26,8 +26,9 @@ from config import Config
 from extensions import db
 from models import (
     ActeMedical, ProduitPharmaceutique, Tarif, ConsumerState, Prestataire,
-    Disease,
+    Disease, TypePrestataire,
 )
+from sqlalchemy import func
 from bridge_publisher import publish_diseases_bulk, publish_alds_bulk
 
 # ---------------------------------------------------------------------------
@@ -419,12 +420,28 @@ def upsert_prestataire(data: dict):
     if not code:
         return None
 
+    def _resolve_niveau_soins(type_prestataire, niveau_soins):
+        explicit = str(niveau_soins or "").strip()
+        if explicit:
+            return explicit
+        type_name = str(type_prestataire or "").strip()
+        if not type_name:
+            return ""
+        tp = TypePrestataire.query.filter(
+            func.upper(TypePrestataire.nom) == type_name.upper()
+        ).first()
+        return str(tp.niveau_soins) if tp else ""
+
     prest = Prestataire.query.filter_by(code=code).first()
     if prest:
         prest.nom = data.get("nom") or prest.nom
         prest.type_prestataire = data.get("type_prestataire") or prest.type_prestataire
         prest.secteur = data.get("secteur") or prest.secteur
-        prest.niveau_soins = data.get("niveau_soins") or prest.niveau_soins
+        prest.niveau_soins = (
+            data.get("niveau_soins")
+            or prest.niveau_soins
+            or _resolve_niveau_soins(prest.type_prestataire, None)
+        )
         prest.region = data.get("region") or prest.region
         prest.district_sanitaire = data.get("district_sanitaire") or prest.district_sanitaire
         prest.statut = data.get("statut") or prest.statut
@@ -455,7 +472,10 @@ def upsert_prestataire(data: dict):
             nom=data.get("nom"),
             type_prestataire=data.get("type_prestataire"),
             secteur=data.get("secteur"),
-            niveau_soins=data.get("niveau_soins"),
+            niveau_soins=_resolve_niveau_soins(
+                data.get("type_prestataire"),
+                data.get("niveau_soins"),
+            ),
             region=data.get("region"),
             district_sanitaire=data.get("district_sanitaire"),
             statut=data.get("statut"),

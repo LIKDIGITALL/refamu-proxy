@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import subprocess
+import tempfile
 import threading
 import time
 import zipfile
@@ -51,6 +52,7 @@ DEFAULT_CONFIG = {
 
 _scheduler_thread = None
 _scheduler_stop = threading.Event()
+_manual_backup_lock = threading.Lock()
 
 
 def _ensure_backup_dir():
@@ -112,16 +114,10 @@ def _run_auto_backup(app):
     with app.app_context():
         cfg = _load_config()
         try:
-            buf = _create_backup_zip()
             ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
             filename = f"referamu_backup_{ts}.zip"
             filepath = os.path.join(BACKUP_DIR, filename)
-            with open(filepath, "wb") as f:
-                f.write(buf.getvalue())
-
-            size_bytes = len(buf.getvalue())
-            with zipfile.ZipFile(io.BytesIO(buf.getvalue()), "r") as zf:
-                manifest = json.loads(zf.read("manifest.json"))
+            manifest, size_bytes = _create_backup_zip_file(filepath)
 
             cfg["last_backup_at"] = datetime.now(timezone.utc).isoformat()
             cfg["last_backup_file"] = filename
@@ -192,6 +188,25 @@ def start_backup_scheduler(app):
         target=_scheduler_loop, args=(app,), daemon=True, name="auto-backup"
     )
     _scheduler_thread.start()
+
+
+def _start_manual_backup(app) -> bool:
+    """Start a manual backup in the background."""
+    if not _manual_backup_lock.acquire(blocking=False):
+        return False
+
+    def _worker():
+        try:
+            _run_auto_backup(app)
+        finally:
+            _manual_backup_lock.release()
+
+    threading.Thread(
+        target=_worker,
+        daemon=True,
+        name="manual-backup",
+    ).start()
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -306,50 +321,77 @@ def _api_response(data=None, message="", code=200, success=True):
 
 def _create_backup_zip() -> io.BytesIO:
     """Create an in-memory ZIP with dump.sql + manifest.json."""
+    _ensure_backup_dir()
+    with tempfile.NamedTemporaryFile(suffix=".zip", dir=BACKUP_DIR, delete=False) as tmp:
+        tmp_path = tmp.name
+    try:
+        _create_backup_zip_file(tmp_path)
+        with open(tmp_path, "rb") as f:
+            data = f.read()
+    finally:
+        try:
+            os.remove(tmp_path)
+        except OSError:
+            pass
+
+    return io.BytesIO(data)
+
+
+def _create_backup_zip_file(output_path: str) -> tuple[dict, int]:
+    """Create a ZIP backup on disk without holding the dump in memory."""
     cfg = _parse_db_url()
     env = os.environ.copy()
     env["PGPASSWORD"] = cfg["password"]
 
-    result = subprocess.run(
-        [
-            "pg_dump",
-            "-h", cfg["host"],
-            "-p", cfg["port"],
-            "-U", cfg["user"],
-            "-d", cfg["dbname"],
-            "--format=plain",
-            "--clean",
-            "--if-exists",
-            "--no-owner",
-            "--no-privileges",
-        ],
-        env=env,
-        capture_output=True,
-        timeout=300,
-    )
+    _ensure_backup_dir()
+    dump_fd, dump_path = tempfile.mkstemp(suffix=".sql", dir=BACKUP_DIR)
+    try:
+        with os.fdopen(dump_fd, "wb") as dump_file:
+            result = subprocess.run(
+                [
+                    "pg_dump",
+                    "-h", cfg["host"],
+                    "-p", cfg["port"],
+                    "-U", cfg["user"],
+                    "-d", cfg["dbname"],
+                    "--format=plain",
+                    "--clean",
+                    "--if-exists",
+                    "--no-owner",
+                    "--no-privileges",
+                ],
+                env=env,
+                stdout=dump_file,
+                stderr=subprocess.PIPE,
+                timeout=300,
+            )
 
-    if result.returncode != 0:
-        raise RuntimeError(f"pg_dump failed: {result.stderr.decode()}")
+        if result.returncode != 0:
+            raise RuntimeError(f"pg_dump failed: {result.stderr.decode()}")
 
-    dump_sql = result.stdout
+        dump_size = os.path.getsize(dump_path)
 
-    counts = _get_table_counts()
-    manifest = {
-        "version": "1.0",
-        "application": "referamu",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "database": cfg["dbname"],
-        "tables": counts,
-        "total_records": sum(v for v in counts.values() if v > 0),
-        "dump_size_bytes": len(dump_sql),
-    }
+        counts = _get_table_counts()
+        manifest = {
+            "version": "1.0",
+            "application": "referamu",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "database": cfg["dbname"],
+            "tables": counts,
+            "total_records": sum(v for v in counts.values() if v > 0),
+            "dump_size_bytes": dump_size,
+        }
 
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("dump.sql", dump_sql)
-        zf.writestr("manifest.json", json.dumps(manifest, indent=2))
-    buf.seek(0)
-    return buf
+        with zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.write(dump_path, "dump.sql")
+            zf.writestr("manifest.json", json.dumps(manifest, indent=2))
+
+        return manifest, os.path.getsize(output_path)
+    finally:
+        try:
+            os.remove(dump_path)
+        except OSError:
+            pass
 
 
 def _filter_dump_sql(dump_sql: bytes) -> bytes:
@@ -593,13 +635,21 @@ def trigger_backup():
     """Manually trigger an auto-backup (saves to backup dir)."""
     try:
         app = current_app._get_current_object()
-        _run_auto_backup(app)
+        started = _start_manual_backup(app)
         cfg = _load_config()
         files = _list_backup_files()
+        if not started:
+            return _api_response(
+                data={**cfg, "backups": files, "backup_running": True},
+                message="Une sauvegarde est déjà en cours",
+                code=409,
+                success=False,
+            )
         return _api_response(data={
             **cfg,
             "backups": files,
-        }, message="Sauvegarde effectuée")
+            "backup_running": True,
+        }, message="Sauvegarde lancée")
     except Exception as e:
         logger.error("Manual backup trigger failed: %s", e)
         return _api_response(message=str(e), code=500, success=False)

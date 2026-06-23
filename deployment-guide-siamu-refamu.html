@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Guide de deploiement SIAMU Medical Ref + RefAMU Proxy</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #172033;
+      --muted: #5f6b7a;
+      --line: #d9e0e7;
+      --panel: #f6f8fb;
+      --accent: #1769aa;
+      --ok: #137a4d;
+      --warn: #9b5b00;
+      --bad: #b42318;
+      --code: #0f172a;
+      --code-bg: #eef2f7;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: var(--ink);
+      background: #fff;
+      line-height: 1.5;
+    }
+    header {
+      padding: 34px 48px 28px;
+      border-bottom: 1px solid var(--line);
+      background: linear-gradient(180deg, #f8fafc, #fff);
+    }
+    main {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 30px 28px 60px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 30px;
+      letter-spacing: 0;
+    }
+    h2 {
+      margin: 34px 0 14px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--line);
+      font-size: 22px;
+    }
+    h3 {
+      margin: 24px 0 10px;
+      font-size: 17px;
+    }
+    p { margin: 8px 0 12px; }
+    ul, ol { margin-top: 8px; }
+    li { margin: 6px 0; }
+    .lead {
+      max-width: 900px;
+      color: var(--muted);
+      font-size: 16px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 14px;
+      margin: 14px 0;
+    }
+    .box {
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 14px 16px;
+      background: var(--panel);
+    }
+    .box h3 { margin-top: 0; }
+    .status {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      background: #e7f6ee;
+      color: var(--ok);
+    }
+    .warn {
+      background: #fff6e5;
+      color: var(--warn);
+    }
+    .bad {
+      background: #fdecec;
+      color: var(--bad);
+    }
+    code {
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--code-bg);
+      color: var(--code);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.92em;
+    }
+    pre {
+      overflow-x: auto;
+      padding: 14px 16px;
+      border-radius: 8px;
+      background: #0f172a;
+      color: #e5edf7;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 12px 0 18px;
+      font-size: 14px;
+    }
+    th, td {
+      padding: 9px 10px;
+      border: 1px solid var(--line);
+      text-align: left;
+      vertical-align: top;
+    }
+    th { background: #f1f5f9; }
+    .small { color: var(--muted); font-size: 13px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Guide de deploiement SIAMU Medical Ref + RefAMU Proxy</h1>
+    <p class="lead">
+      Version de test validee le 16 juin 2026. Le flux couvert est :
+      modification/creation Odoo <code>siamu_medical_ref</code> vers RefAMU Proxy,
+      publication RabbitMQ, puis retour vers Odoo via un consumer durable.
+    </p>
+  </header>
+
+  <main>
+    <section>
+      <h2>1. Images a deployer</h2>
+      <p>
+        La release de test courante est <code>refamu-test-20260616.1</code>.
+        Toutes les images ci-dessous ont ete construites et verifiees en
+        <code>linux/amd64</code>. Les compose lisent ces valeurs depuis
+        <code>release.env</code>.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Composant</th>
+            <th>Image</th>
+            <th>Role</th>
+            <th>Statut test</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Odoo SIAMU Medical Ref</td>
+            <td><code>liksoft/likos:v16-0-4-refamu-test-20260616.1</code></td>
+            <td>Odoo 16 avec dependance Python <code>pika</code> pour les modules RefAMU/MQ.</td>
+            <td><span class="status">OK</span></td>
+          </tr>
+          <tr>
+            <td>SIAMU Publisher</td>
+            <td><code>liksoft/siamu-publisher-service:v1.0.0-refamu-test-20260616.1</code></td>
+            <td>Publication initiale/export JSON depuis Odoo vers RabbitMQ.</td>
+            <td><span class="status">OK</span></td>
+          </tr>
+          <tr>
+            <td>SIAMU Consumer RefAMU</td>
+            <td><code>liksoft/siamu-consumer-service:v1.1.1-refamu-test-20260616.1</code></td>
+            <td>Consomme <code>siamu.prestataire.prod.1</code> et applique les updates dans Odoo.</td>
+            <td><span class="status">OK</span></td>
+          </tr>
+          <tr>
+            <td>RefAMU API</td>
+            <td><code>liksoft/refamu-api:refamu-test-20260616.1</code></td>
+            <td>API Flask, persistance referentiels, audit, endpoints admin/refdata.</td>
+            <td><span class="status">OK</span></td>
+          </tr>
+          <tr>
+            <td>RefAMU Web</td>
+            <td><code>liksoft/refamu-web:refamu-test-20260616.1</code></td>
+            <td>UI Next.js exposee sur <code>3200</code> ou via nginx local <code>4443</code>.</td>
+            <td><span class="status">OK</span></td>
+          </tr>
+          <tr>
+            <td>RefAMU Publisher</td>
+            <td><code>liksoft/refamu-publisher:refamu-test-20260616.1</code></td>
+            <td>Notification vers RabbitMQ, subscriber registry.</td>
+            <td><span class="status">OK</span></td>
+          </tr>
+          <tr>
+            <td>RefAMU Consumer</td>
+            <td><code>liksoft/refamu-consumer:refamu-test-20260616.1</code></td>
+            <td>Traitement des requetes internes RefAMU.</td>
+            <td><span class="status">OK</span></td>
+          </tr>
+          <tr>
+            <td>RefAMU Patient Consumer</td>
+            <td><code>liksoft/refamu-patient-consumer:refamu-test-20260616.1</code></td>
+            <td>Ingestion patient/CardAMU.</td>
+            <td><span class="status">OK</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section>
+      <h2>2. Pre-requis</h2>
+      <div class="grid">
+        <div class="box">
+          <h3>Docker</h3>
+          <p>Docker Engine/Compose avec acces au daemon et aux reseaux Docker locaux.</p>
+        </div>
+        <div class="box">
+          <h3>RabbitMQ</h3>
+          <p>Broker <code>rabbitmq-management</code> expose sur <code>5672</code>, vhost <code>refamu</code>, utilisateur <code>supermeister</code>.</p>
+        </div>
+        <div class="box">
+          <h3>Bases</h3>
+          <p><code>refamu-postgres</code> pour RefAMU, <code>siamu_medical_ref-db-1</code> pour Odoo avec base <code>db-ref-prod</code>.</p>
+        </div>
+      </div>
+      <p class="small">
+        Les secrets ci-dessous sont ceux de l'environnement de test local. Ils doivent etre remplaces par des secrets deploiement.
+      </p>
+    </section>
+
+    <section>
+      <h2>3. Build des images</h2>
+      <h3>Variables de release</h3>
+      <pre><code>cd /Users/siliconminds/dev/proxy-prestaplus
+
+set -a
+. ./release.env
+set +a</code></pre>
+
+      <h3>SIAMU Medical Ref</h3>
+      <pre><code>cd /Users/siliconminds/dev/proxy-prestaplus
+
+docker buildx build --platform "$TARGET_PLATFORM" --load \
+  -f Dockerfile.odoo-refamu-test \
+  -t "liksoft/likos:$SIAMU_ODOO_VERSION" .
+
+docker buildx build --platform "$TARGET_PLATFORM" --load \
+  -t "liksoft/siamu-publisher-service:$SIAMU_PUBLISHER_VERSION" \
+  /Users/siliconminds/dev/siamu_medical_ref/siamu_publisher_service
+
+docker buildx build --platform "$TARGET_PLATFORM" --load \
+  -t "liksoft/siamu-consumer-service:$SIAMU_CONSUMER_VERSION" \
+  /Users/siliconminds/dev/siamu_medical_ref/siamu_consumer_service</code></pre>
+
+      <h3>RefAMU Proxy</h3>
+      <pre><code>cd /Users/siliconminds/dev/proxy-prestaplus
+
+docker buildx build --platform "$TARGET_PLATFORM" --load \
+  -t "liksoft/refamu-api:$REFAMU_VERSION" -f Dockerfile .
+
+docker buildx build --platform "$TARGET_PLATFORM" --load \
+  -t "liksoft/refamu-web:$REFAMU_VERSION" \
+  --build-arg NEXT_PUBLIC_API_URL=http://refamu-proxy:5001 \
+  -f web/Dockerfile web
+
+docker buildx build --platform "$TARGET_PLATFORM" --load \
+  -t "liksoft/refamu-publisher:$REFAMU_VERSION" -f Dockerfile.publisher .
+
+docker buildx build --platform "$TARGET_PLATFORM" --load \
+  -t "liksoft/refamu-consumer:$REFAMU_VERSION" -f Dockerfile.consumer .
+
+docker buildx build --platform "$TARGET_PLATFORM" --load \
+  -t "liksoft/refamu-patient-consumer:$REFAMU_VERSION" -f Dockerfile.patient-consumer .</code></pre>
+
+      <h3>Controle des images</h3>
+      <pre><code>docker image inspect \
+  "liksoft/likos:$SIAMU_ODOO_VERSION" \
+  "liksoft/siamu-publisher-service:$SIAMU_PUBLISHER_VERSION" \
+  "liksoft/siamu-consumer-service:$SIAMU_CONSUMER_VERSION" \
+  "liksoft/refamu-api:$REFAMU_VERSION" \
+  "liksoft/refamu-web:$REFAMU_VERSION" \
+  "liksoft/refamu-publisher:$REFAMU_VERSION" \
+  "liksoft/refamu-consumer:$REFAMU_VERSION" \
+  "liksoft/refamu-patient-consumer:$REFAMU_VERSION" \
+  --format '{{.RepoTags}} {{.Os}}/{{.Architecture}} {{.Id}}'</code></pre>
+    </section>
+
+    <section>
+      <h2>4. Deployer RefAMU Proxy</h2>
+      <p>Depuis <code>/Users/siliconminds/dev/proxy-prestaplus</code> :</p>
+      <pre><code>docker compose --env-file release.env up -d \
+  refamu-postgres \
+  refamu-proxy \
+  refamu-rmq-publisher \
+  refamu-rmq-consumer \
+  refamu-patient-consumer \
+  refamu-web \
+  refamu-local-ssl</code></pre>
+
+      <h3>URLs RefAMU</h3>
+      <table>
+        <thead>
+          <tr><th>Service</th><th>URL</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>API health</td><td><code>http://127.0.0.1:5001/api/v1/health</code></td></tr>
+          <tr><td>UI directe</td><td><code>http://127.0.0.1:3200</code></td></tr>
+          <tr><td>UI HTTPS local</td><td><code>https://127.0.0.1:4443</code></td></tr>
+          <tr><td>Publisher health</td><td><code>http://127.0.0.1:8080/health</code></td></tr>
+        </tbody>
+      </table>
+
+      <h3>Verification</h3>
+      <pre><code>curl -sS http://127.0.0.1:5001/api/v1/health
+curl -I http://127.0.0.1:3200
+curl -k -I https://127.0.0.1:4443
+docker ps --format '{{.Names}} {{.Image}} {{.Status}} {{.Ports}}' | rg 'refamu-'</code></pre>
+    </section>
+
+    <section>
+      <h2>5. Deployer SIAMU Medical Ref</h2>
+      <p>Le compose principal est dans <code>/Users/siliconminds/dev/siamu_medical_ref</code>.</p>
+
+      <h3>Odoo + PostgreSQL + nginx + Redis</h3>
+      <pre><code>cd /Users/siliconminds/dev/siamu_medical_ref
+
+docker compose --env-file /Users/siliconminds/dev/proxy-prestaplus/release.env up -d db redis web nginx adminer</code></pre>
+
+      <p>En test, verifier que le service <code>web</code> utilise l'image :</p>
+      <pre><code>docker inspect siamu_medical_ref-web-1 \
+  --format '{{.Name}} image={{.Config.Image}} id={{.Image}}'</code></pre>
+
+      <h3>Consumer retour RefAMU vers Odoo</h3>
+      <p>
+        Ce consumer est indispensable pour que les modifications publiees par RefAMU Proxy
+        soient appliquees dans <code>siamu_medical_ref</code>.
+      </p>
+      <pre><code>cd /Users/siliconminds/dev/proxy-prestaplus
+
+docker compose --env-file release.env -f docker-compose.siamu-consumer-test.yml up -d</code></pre>
+
+      <h3>Publisher Odoo initial</h3>
+      <p>
+        Le publisher sert a exporter des modeles Odoo avec <code>export_json</code>. En test,
+        il peut etre lance en mode one-shot.
+      </p>
+      <pre><code>cd /Users/siliconminds/dev/proxy-prestaplus
+
+docker compose \
+  --env-file release.env \
+  -f /Users/siliconminds/dev/siamu_medical_ref/docker-compose.yml \
+  -f docker-compose.siamu-publisher-test.yml \
+  up siamu-publisher</code></pre>
+    </section>
+
+    <section>
+      <h2>6. Configuration RabbitMQ attendue</h2>
+      <table>
+        <thead>
+          <tr><th>Element</th><th>Valeur test</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Host depuis conteneur SIAMU</td><td><code>host.docker.internal</code></td></tr>
+          <tr><td>Port</td><td><code>5672</code></td></tr>
+          <tr><td>Vhost</td><td><code>refamu</code></td></tr>
+          <tr><td>User</td><td><code>supermeister</code></td></tr>
+          <tr><td>Exchange retour Odoo</td><td><code>siamu.prestataire.prod.1</code></td></tr>
+          <tr><td>Queue durable Odoo</td><td><code>siamu_medical_ref_refamu_queue</code></td></tr>
+        </tbody>
+      </table>
+
+      <pre><code>docker exec rabbitmq-management rabbitmqctl list_exchanges -p refamu name type durable
+docker exec rabbitmq-management rabbitmqctl list_queues -p refamu name messages messages_unacknowledged consumers</code></pre>
+    </section>
+
+    <section>
+      <h2>7. Test fonctionnel de bout en bout</h2>
+      <h3>Cas valide : acte L232</h3>
+      <ol>
+        <li>Modifier l'acte <code>L232</code> dans Odoo <code>siamu_medical_ref</code>.</li>
+        <li>Valider/envoyer la demande vers RefAMU.</li>
+        <li>Verifier que RefAMU Proxy affiche le libelle modifie.</li>
+        <li>Verifier que RabbitMQ publie sur <code>siamu.prestataire.prod.1</code>.</li>
+        <li>Verifier que le consumer applique la modification dans Odoo.</li>
+      </ol>
+
+      <h3>Commandes de controle</h3>
+      <pre><code>docker logs --tail 120 refamu-rmq-publisher
+docker logs --tail 120 siamu_medical_ref-refamu-consumer
+
+docker exec siamu_medical_ref-db-1 psql -U liksoft -d db-ref-prod \
+  -c "select id, name, label, refund_status, chapter, write_date from siamu_medical_act where name='L232';"</code></pre>
+
+      <p>Etat valide observe :</p>
+      <pre><code>id=6874
+name=L232
+label=(TEST EDIT) REEDUCATION D'UN PIED ...
+refund_status=ENTENTE PREALABLE
+chapter=PIED
+write_date=2026-06-15 03:40:44.931138</code></pre>
+    </section>
+
+    <section>
+      <h2>8. Points d'attention</h2>
+      <ul>
+        <li><span class="status warn">Important</span> Une publication fanout RabbitMQ est perdue si aucune queue durable n'est liee a l'exchange au moment de l'envoi.</li>
+        <li>Le consumer <code>v1.1.1-refamu-test-20260616.1</code> integre directement dans le module le handler acte pour le schema local <code>siamu_medical_ref</code> : pas de champ <code>external_id</code>, <code>category</code> ou <code>group</code> sur <code>siamu.medical.act</code>.</li>
+        <li>Le write Odoo peut prendre environ 30 secondes a cause du hook <code>siamu_mq_publish</code>. Attendre l'ack RabbitMQ avant de conclure a un echec.</li>
+        <li>Le compte technique de test utilise est <code>APP_USER_SIAMU</code>. En production, creer un secret dedie et ne pas conserver le mot de passe de test.</li>
+        <li>Les deux messages en DLQ generes par les essais avant correction ont ete purges. Une DLQ non vide en test doit etre analysee.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>9. Commandes rapides de diagnostic</h2>
+      <pre><code>docker ps --format '{{.Names}} {{.Image}} {{.Status}} {{.Ports}}' | rg 'refamu-|siamu_medical_ref'
+
+docker logs --tail 80 refamu-proxy
+docker logs --tail 80 refamu-rmq-publisher
+docker logs --tail 80 siamu_medical_ref-refamu-consumer
+docker logs --tail 80 siamu_medical_ref-web-1
+
+curl -sS http://127.0.0.1:5001/api/v1/health
+curl -I http://127.0.0.1:3200
+curl -k -I https://127.0.0.1:4443</code></pre>
+    </section>
+  </main>
+</body>
+</html>

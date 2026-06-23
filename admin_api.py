@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, date as date_type
 from decimal import Decimal, InvalidOperation
 import logging
 import os
+import copy
 
 from sqlalchemy import or_, func
 from werkzeug.security import generate_password_hash
@@ -29,10 +30,40 @@ from models import (
 from tns.models import (
     TnsCategory, TnsActe, TnsActeTarifPrestataire,
     TnsActeHospitalisation, TnsProduitSante, TnsGroupe,
-    TnsHistoriqueTarifHospitalisation,
+    TnsHistoriqueTarifHospitalisation, TnsHistoriquePrixProduit,
 )
 
 admin_bp = Blueprint("admin_api", __name__, url_prefix="/api/v2/admin")
+
+
+def resolve_provider_care_level(type_prestataire=None, niveau_soins=None):
+    explicit = str(niveau_soins or "").strip()
+    type_name = str(type_prestataire or "").strip()
+    if explicit:
+        return {
+            "level": explicit,
+            "ref_level_reference": explicit,
+            "ref_level_name": type_name,
+            "current_level_name": explicit,
+        }
+    if type_name:
+        tp = TypePrestataire.query.filter(
+            func.upper(TypePrestataire.nom) == type_name.upper()
+        ).first()
+        if tp:
+            level = str(tp.niveau_soins)
+            return {
+                "level": level,
+                "ref_level_reference": level,
+                "ref_level_name": tp.nom,
+                "current_level_name": level,
+            }
+    return {
+        "level": "",
+        "ref_level_reference": "",
+        "ref_level_name": type_name,
+        "current_level_name": "",
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -156,9 +187,15 @@ def _sejour_to_dict(s):
 
 
 def _prestataire_to_dict(p):
+    level_info = resolve_provider_care_level(
+        p.type_prestataire, p.niveau_soins)
     return {
         "id": p.id, "code": p.code, "reference": p.reference, "name": p.nom,
-        "type": p.type_prestataire, "sector": p.secteur, "level": p.niveau_soins,
+        "type": p.type_prestataire, "sector": p.secteur,
+        "level": level_info["level"],
+        "ref_level_reference": level_info["ref_level_reference"],
+        "ref_level_name": level_info["ref_level_name"],
+        "current_level_name": level_info["current_level_name"],
         "medical_region": p.region, "medical_district": p.district_sanitaire,
         "status": p.statut, "active": p.actif,
         "can_do_polyvalent_rea": p.can_do_polyvalent_rea,
@@ -1042,6 +1079,731 @@ def batch_publish():
     for model_name, item_id, item_dict in published_items:
         _notify_subscribers("publish", model_name, item_id, item_dict)
     return _resp(data={"published": published}, message=f"{published} record(s) published")
+
+
+# ---------------------------------------------------------------------------
+# External reference change requests
+# ---------------------------------------------------------------------------
+
+@admin_bp.route("/refdata/<entity>/requests", methods=["POST"])
+@admin_bp.route("/refdata/change-requests", defaults={"entity": "generic"}, methods=["POST"])
+@jwt_or_api_key_required
+def receive_refdata_change_request(entity):
+    """Receive an external Odoo reference change request, persist it, then publish it."""
+    data = request.get_json(silent=True) or {}
+    operation = data.get("operation") or "change"
+    source_request_id = data.get("request_id")
+    request_model = data.get("request_model") or ""
+    consumer_model, consumer_data = _build_consumer_refdata_message(entity, data)
+    operation_id = f"{data.get('source_system', 'external')}:{request_model}:{source_request_id}:{operation}"
+    persisted = _persist_refdata_change_request(entity, data, consumer_data)
+
+    event_data = {
+        "operation_id": operation_id,
+        "entity": entity,
+        "operation": operation,
+        **consumer_data,
+        "_source_request": data,
+    }
+    _notify_subscribers(operation, consumer_model, operation_id, event_data)
+    return _resp(
+        data={
+            "operation_id": operation_id,
+            "request_id": operation_id,
+            "entity": entity,
+            "model": consumer_model,
+            "operation": operation,
+            "persisted": persisted,
+            "published": True,
+        },
+        message="Reference change request received",
+    )
+
+
+def _build_consumer_refdata_message(entity, payload):
+    builders = {
+        "products": _build_product_consumer_data,
+        "product": _build_product_consumer_data,
+        "acts": _build_act_consumer_data,
+        "act": _build_act_consumer_data,
+        "admissions": _build_admission_consumer_data,
+        "admission": _build_admission_consumer_data,
+        "providers": _build_provider_consumer_data,
+        "provider": _build_provider_consumer_data,
+        "prescribers": _build_prescriber_consumer_data,
+        "prescriber": _build_prescriber_consumer_data,
+        "diseases": _build_disease_consumer_data,
+        "disease": _build_disease_consumer_data,
+        "ald": _build_ald_consumer_data,
+        "alds": _build_ald_consumer_data,
+    }
+    builder = builders.get(entity)
+    if builder:
+        return builder(payload)
+    model_by_entity = {
+        "acts": "siamu.medical.act",
+        "act": "siamu.medical.act",
+        "admissions": "siamu.medical.admission.act",
+        "admission": "siamu.medical.admission.act",
+        "providers": "siamu.medical.provider",
+        "provider": "siamu.medical.provider",
+        "prescribers": "siamu.medical.prescriber",
+        "prescriber": "siamu.medical.prescriber",
+        "diseases": "siamu.disease.base",
+        "disease": "siamu.disease.base",
+        "ald": "siamu.ald.ref",
+        "alds": "siamu.ald.ref",
+    }
+    return model_by_entity.get(entity, f"refdata.{entity}"), payload.get("values", {})
+
+
+def _display_value(value):
+    if isinstance(value, dict):
+        return value.get("display_name") or value.get("name") or value.get("label") or ""
+    if isinstance(value, list):
+        if value and value[0] == 6 and len(value) >= 3:
+            return ",".join(str(v) for v in (value[2] or []))
+        return ", ".join(
+            str(_display_value(item))
+            for item in value
+            if _display_value(item) not in (None, "")
+        )
+    if value is False:
+        return ""
+    return value
+
+
+def _build_act_consumer_data(payload):
+    values = payload.get("values") or {}
+    code = values.get("name") or values.get("code") or payload.get("target_record_code") or ""
+    return "siamu.medical.act", {
+        "name": code,
+        "code": code,
+        "label": values.get("label") or values.get("name") or "",
+        "refund_status": values.get("refund_status") or values.get("status") or "",
+        "status": values.get("refund_status") or values.get("status") or "",
+        "group_code": _display_value(values.get("group_id")),
+        "category": values.get("chapter") or "",
+        "group": _display_value(values.get("category_id")),
+        "description": values.get("description") or "",
+        "active": values.get("active", True),
+        "external_id": str(payload.get("target_record_id") or payload.get("request_id") or code),
+        "extra_info": values,
+    }
+
+
+def _build_provider_consumer_data(payload):
+    values = payload.get("values") or {}
+    return "siamu.medical.provider", {
+        "code": values.get("code") or payload.get("target_record_code") or "",
+        "reference": values.get("reference") or values.get("rccm") or "",
+        "name": values.get("name") or "",
+        "type": _display_value(values.get("type_id")),
+        "sector": _display_value(values.get("sector_id")),
+        "level": _display_value(values.get("ref_level_id") or values.get("level_ids")),
+        "medical_region": _display_value(values.get("medical_region_id")),
+        "medical_district": _display_value(values.get("medical_district_id")),
+        "status": values.get("status") or "",
+        "active": values.get("active", True),
+        "can_do_polyvalent_rea": values.get("can_do_polyvalent_rea", False),
+        "phone": values.get("phone") or "",
+        "email": values.get("email") or "",
+        "insurance_number": values.get("cnss_number") or "",
+        "extra_info": values,
+    }
+
+
+def _build_admission_consumer_data(payload):
+    values = payload.get("values") or {}
+    price_lines = values.get("prices") or payload.get("prices") or []
+    items = []
+    for price in price_lines:
+        if not isinstance(price, dict):
+            continue
+        items.append({
+            "level_reference": _display_value(price.get("level_id")) or _display_value(price.get("ref_type_id")),
+            "room_type": _display_value(price.get("room_type_id")),
+            "duration_name": price.get("duration_name") or "",
+            "duration_min": price.get("duration_min"),
+            "duration_max": price.get("duration_max"),
+            "base_price": price.get("base_price"),
+            "rate": price.get("rate"),
+            "public_price": price.get("price"),
+            "start_date": price.get("start_date"),
+            "end_date": price.get("end_date"),
+            "action": price.get("action") or payload.get("operation") or "update",
+            "is_modified": price.get("is_modified", True),
+            "original_id": _display_value(price.get("original_id")),
+            "ref_type": _display_value(price.get("ref_type_id")),
+        })
+    return "siamu.medical.admission.act", {
+        "code": values.get("code") or payload.get("target_record_code") or "",
+        "name": values.get("name") or "",
+        "description": values.get("description") or "",
+        "items": items,
+        "prices": price_lines,
+        "extra_info": values,
+    }
+
+
+def _build_prescriber_consumer_data(payload):
+    values = payload.get("values") or {}
+    return "siamu.medical.prescriber", {
+        "code": values.get("code") or payload.get("target_record_code") or "",
+        "last_name": values.get("last_name") or "",
+        "first_name": values.get("first_name") or "",
+        "speciality": _display_value(values.get("speciality_id")),
+        "category": _display_value(values.get("category_id")),
+        "phone": values.get("phone") or "",
+        "phone_2": values.get("phone_2") or "",
+        "email": values.get("email") or "",
+        "address": values.get("address") or "",
+        "fax": values.get("fax") or "",
+        "id_card_number": values.get("idcard_number") or values.get("id_card_number") or "",
+        "status": _to_int(values.get("status")),
+        "extra_info": values,
+    }
+
+
+def _build_disease_consumer_data(payload):
+    values = payload.get("values") or {}
+    return "siamu.disease.base", {
+        "code": values.get("code") or payload.get("target_record_code") or "",
+        "name": values.get("name") or "",
+        "description": values.get("description") or "",
+        "icd_version": values.get("icd_version") or "icd10",
+        "icd_year": values.get("icd_year"),
+        "symptoms": values.get("symptoms") or "",
+        "treatment": values.get("treatment") or "",
+        "prevention": values.get("prevention") or "",
+        "complications": values.get("complications") or "",
+        "active": values.get("active", True),
+        "is_longterm": values.get("is_longterm", False),
+        "extra_info": values,
+    }
+
+
+def _build_ald_consumer_data(payload):
+    values = payload.get("values") or {}
+    disease_value = values.get("disease_id") or values.get("disease")
+    return "siamu.ald.ref", {
+        "code": values.get("code") or payload.get("target_record_code") or "",
+        "name": values.get("name") or "",
+        "active": values.get("active", True),
+        "is_longterm": values.get("is_longterm", True),
+        "disease_code": (
+            values.get("disease_code")
+            or values.get("disease_external_id")
+            or _display_value(disease_value)
+            or ""
+        ),
+        "extra_info": values,
+    }
+
+
+def _build_product_consumer_data(payload):
+    values = payload.get("values") or {}
+
+    def rel_value(name):
+        value = values.get(name)
+        if isinstance(value, dict):
+            return value.get("display_name") or value.get("name") or ""
+        if isinstance(value, list):
+            names = [
+                item.get("display_name") or item.get("name") or ""
+                for item in value
+                if isinstance(item, dict)
+            ]
+            return ", ".join([name for name in names if name])
+        return value or ""
+
+    product_data = {
+        "code": values.get("code") or values.get("code_cip") or payload.get("target_record_code") or "",
+        "label": values.get("label") or values.get("name") or "",
+        "description": values.get("description") or "",
+        "active": values.get("active", True),
+        "external_id": str(payload.get("target_record_id") or payload.get("request_id") or ""),
+        "therapeutic_group": rel_value("therapeutic_group_id"),
+        "packaging": rel_value("packaging_id"),
+        "quantity": values.get("quantity") or "",
+        "drug_type": rel_value("drug_type_id"),
+        "dci": rel_value("dci_id"),
+        "form": rel_value("form_id"),
+        "units": rel_value("units_id"),
+        "dosage": rel_value("dosage_id"),
+        "status": _extract_product_status(payload),
+        "prices": payload.get("prices") or [],
+    }
+    return "siamu.medical.product", product_data
+
+
+def _extract_product_status(payload):
+    statuses = payload.get("statuses") or []
+    if not statuses:
+        return ""
+    active_statuses = [
+        status for status in statuses
+        if status.get("active", True) and not status.get("date_end")
+    ]
+    status = active_statuses[0] if active_statuses else statuses[0]
+    return status.get("name") or ""
+
+
+def _persist_refdata_change_request(entity, payload, consumer_data):
+    if entity in ("product", "products"):
+        return _persist_external_product_request(payload, consumer_data)
+
+    registry_key_by_entity = {
+        "act": "actes",
+        "acts": "actes",
+        "provider": "prestataires",
+        "providers": "prestataires",
+        "prescriber": "prescripteurs",
+        "prescribers": "prescripteurs",
+        "disease": "diseases",
+        "diseases": "diseases",
+        "ald": "ald",
+        "alds": "ald",
+    }
+    registry_key = registry_key_by_entity.get(entity)
+    if not registry_key:
+        if entity in ("admission", "admissions"):
+            return _persist_external_admission_request(payload, consumer_data)
+        return {"stored": False, "reason": "not_implemented_for_entity"}
+
+    return _persist_external_registry_request(registry_key, payload, consumer_data)
+
+
+def _persist_external_admission_request(payload, consumer_data):
+    items = consumer_data.get("items") or []
+    if not items:
+        return {"stored": False, "reason": "missing_admission_price_lines"}
+
+    result = {"stored": True, "targets": []}
+    now = datetime.utcnow()
+
+    for item in items:
+        if not item.get("is_modified", True):
+            continue
+
+        type_prestataire = str(item.get("level_reference") or "").strip()
+        room_type = str(item.get("room_type") or "").strip()
+        duration_name = str(item.get("duration_name") or "").strip()
+
+        if not (type_prestataire and room_type and duration_name):
+            result["targets"].append({
+                "stored": False,
+                "reason": "missing_composite_key",
+                "item": item,
+            })
+            continue
+
+        sejour = SejourHospitalier.query.filter_by(
+            type_prestataire=type_prestataire,
+            salle_hospitalisation=room_type,
+            libelle_duree_sejour=duration_name,
+        ).first()
+
+        action = item.get("action") or payload.get("operation") or "update"
+        if action == "delete":
+            if sejour:
+                sejour_id = sejour.id
+                db.session.delete(sejour)
+                _log_audit("delete", "sejours", sejour_id, item)
+                result["targets"].append({
+                    "stored": True,
+                    "action": "delete",
+                    "id": sejour_id,
+                    "key": [type_prestataire, room_type, duration_name],
+                })
+            else:
+                result["targets"].append({
+                    "stored": False,
+                    "reason": "not_found_for_delete",
+                    "key": [type_prestataire, room_type, duration_name],
+                })
+            continue
+
+        upsert_action = "update" if sejour else "create"
+        if not sejour:
+            sejour = SejourHospitalier(
+                type_prestataire=type_prestataire,
+                salle_hospitalisation=room_type,
+                libelle_duree_sejour=duration_name,
+            )
+            db.session.add(sejour)
+
+        sejour.jour_debut = _to_int(item.get("duration_min")) or 0
+        duration_max = _to_int(item.get("duration_max"))
+        sejour.jour_fin = duration_max if duration_max not in (None, 0) else None
+        sejour.base_remboursement = _to_decimal(item.get("base_price")) or Decimal("0")
+        sejour.taux_prise_en_charge = _to_decimal(item.get("rate")) or Decimal("0")
+        sejour.publish_status = "published"
+        sejour.published_by_id = getattr(getattr(g, "current_user", None), "id", None)
+        sejour.published_at = now
+
+        db.session.flush()
+        _log_audit(upsert_action, "sejours", sejour.id, item)
+        result["targets"].append({
+            "stored": True,
+            "action": upsert_action,
+            "id": sejour.id,
+            "key": [type_prestataire, room_type, duration_name],
+        })
+
+    db.session.commit()
+    return result
+
+
+def _persist_external_registry_request(registry_key, payload, consumer_data):
+    config = MODEL_REGISTRY[registry_key]
+    Model = config["model"]
+    field_map = config.get("field_map") or {field: field for field in config.get("writable", [])}
+    code = (consumer_data.get("code") or payload.get("target_record_code") or "").strip()
+    if not code:
+        return {"stored": False, "reason": "missing_code"}
+
+    item = Model.query.filter_by(code=code).first()
+    now = datetime.utcnow()
+    action = "update" if item else "create"
+    if not item:
+        item = Model(code=code)
+        if hasattr(item, "first_seen_at"):
+            item.first_seen_at = now
+        db.session.add(item)
+
+    for api_key, db_col in field_map.items():
+        if api_key in consumer_data and hasattr(item, db_col):
+            value = consumer_data[api_key]
+            if db_col == "extra_info":
+                value = _merge_external_refdata_extra(item.extra_info, payload, consumer_data)
+            _safe_set(item, db_col, value)
+
+    if hasattr(item, "last_seen_at"):
+        item.last_seen_at = now
+    item.publish_status = "published"
+    item.published_by_id = getattr(getattr(g, "current_user", None), "id", None)
+    item.published_at = now
+
+    db.session.flush()
+    _log_audit(action, registry_key, item.id, payload.get("values") or consumer_data)
+    db.session.commit()
+    return {
+        "stored": True,
+        "target": {
+            "entity": registry_key,
+            "id": item.id,
+            "code": code,
+            "action": action,
+        },
+    }
+
+
+def _merge_external_refdata_extra(current, payload, consumer_data):
+    extra = copy.deepcopy(current) if isinstance(current, dict) else (current or {})
+    if not isinstance(extra, dict):
+        extra = {"previous_extra_info": extra}
+    extra.update({
+        "external_request": {
+            "source_system": payload.get("source_system"),
+            "request_model": payload.get("request_model"),
+            "request_id": payload.get("request_id"),
+            "operation": payload.get("operation"),
+            "target_record_id": payload.get("target_record_id"),
+            "target_record_code": payload.get("target_record_code"),
+        },
+        "external_values": payload.get("values") or {},
+        "consumer_data": consumer_data,
+    })
+    return extra
+
+
+def _persist_external_product_request(payload, product_data):
+    code = (product_data.get("code") or "").strip()
+    if not code:
+        raise ValueError("Product code is required")
+
+    values = payload.get("values") or {}
+    prices = _external_product_prices(payload)
+    targets = _external_product_targets(values, prices)
+    result = {"stored": True, "targets": []}
+
+    if "CNSS" in targets:
+        product = _upsert_external_cnss_product(code, values, product_data, prices)
+        result["targets"].append({
+            "regime": "CNSS",
+            "id": product.id,
+            "code": product.code,
+        })
+
+    if "TNS" in targets:
+        product = _upsert_external_tns_product(code, values, product_data, prices)
+        result["targets"].append({
+            "regime": "TNS",
+            "id": product.id,
+            "code": product.code_produit,
+        })
+
+    db.session.commit()
+    return result
+
+
+def _upsert_external_cnss_product(code, values, product_data, prices):
+    product = ProduitPharmaceutique.query.filter_by(code=code).first()
+    now = datetime.utcnow()
+    if not product:
+        product = ProduitPharmaceutique(code=code, first_seen_at=now)
+        db.session.add(product)
+        db.session.flush()
+        _log_audit("create", "produits", product.id, values)
+    else:
+        _log_audit("update", "produits", product.id, values)
+
+    product.nom_commercial = product_data.get("label") or product.nom_commercial
+    product.dci = product_data.get("dci") or product.dci
+    product.forme = product_data.get("form") or product.forme
+    product.type_medicament = product_data.get("drug_type") or product.type_medicament
+    product.dosage = product_data.get("dosage") or product.dosage
+    product.groupe_therapeutique = product_data.get("therapeutic_group") or product.groupe_therapeutique
+    product.type_emballage = product_data.get("packaging") or product.type_emballage
+    product.quantite = str(product_data.get("quantity") or product.quantite or "")
+    product.statut = product_data.get("status") or product.statut
+    product.extra_info = _merge_extra_info(product.extra_info, values, prices)
+    product.last_seen_at = now
+    product.publish_status = "published"
+    product.published_by_id = getattr(getattr(g, "current_user", None), "id", None)
+    product.published_at = now
+
+    for price in _select_prices_for_regime(prices, "CNSS"):
+        _upsert_external_cnss_tarif(code, price)
+
+    return product
+
+
+def _upsert_external_cnss_tarif(code, price):
+    price_date = _parse_external_date(price.get("start_date")) or date_type.today()
+    type_prestataire = price.get("type_prestataire")
+    base_price = _to_decimal(price.get("base_price"))
+    rate = _to_rate_string(price.get("rate"))
+    public_price = _to_decimal(price.get("public_price"))
+
+    active = Tarif.query.filter_by(
+        entity_type="medicament",
+        entity_code=code,
+        type_prestataire=type_prestataire,
+        date_fin=None,
+    ).first()
+
+    if active and (
+        active.base_remboursement == base_price
+        and (active.taux_remboursement or "") == (rate or "")
+        and active.part_inam == public_price
+    ):
+        return active
+
+    if active:
+        active.date_fin = price_date - timedelta(days=1)
+
+    tarif = Tarif(
+        entity_type="medicament",
+        entity_code=code,
+        type_prestataire=type_prestataire,
+        base_remboursement=base_price,
+        taux_remboursement=rate,
+        part_inam=public_price,
+        date_debut=price_date,
+        date_fin=_parse_external_date(price.get("end_date")),
+        publish_status="published",
+        published_by_id=getattr(getattr(g, "current_user", None), "id", None),
+        published_at=datetime.utcnow(),
+    )
+    db.session.add(tarif)
+    return tarif
+
+
+def _upsert_external_tns_product(code, values, product_data, prices):
+    product = TnsProduitSante.query.filter_by(code_produit=code).first()
+    now = datetime.utcnow()
+    if not product:
+        product = TnsProduitSante(code_produit=code)
+        db.session.add(product)
+        action = "create"
+    else:
+        action = "update"
+
+    tns_price = _first_price_for_regime(prices, "TNS")
+    product.nom_medicament = product_data.get("label") or product.nom_medicament or code
+    product.dci = product_data.get("dci") or product.dci
+    product.classe_pharmacotherapeutique = (
+        product_data.get("therapeutic_group") or product.classe_pharmacotherapeutique
+    )
+    product.forme = product_data.get("form") or product.forme
+    product.dosage = product_data.get("dosage") or product.dosage
+    product.quantite = _to_int(product_data.get("quantity")) or product.quantite
+    product.unite = product_data.get("units") or product.unite
+    product.emballage = product_data.get("packaging") or product.emballage
+    product.type_produit = product_data.get("drug_type") or product.type_produit
+    product.statut_remboursement = _normalize_tns_status(product_data.get("status")) or product.statut_remboursement
+    product.actif = bool(product_data.get("active", True))
+    product.publish_status = "published"
+    product.published_by_id = getattr(getattr(g, "current_user", None), "id", None)
+    product.published_at = now
+
+    if tns_price:
+        product.prix_public = _to_decimal(tns_price.get("public_price"))
+        product.base_remboursement = _to_decimal(tns_price.get("base_price"))
+        product.taux_remboursement = _to_decimal(tns_price.get("rate"))
+        db.session.flush()
+        _upsert_external_tns_price_history(product, tns_price)
+    else:
+        db.session.flush()
+
+    _log_audit(action, "tns-produits", product.id, values)
+
+    return product
+
+
+def _upsert_external_tns_price_history(product, price):
+    price_date = _parse_external_date(price.get("start_date")) or date_type.today()
+    base_price = _to_decimal(price.get("base_price")) or Decimal("0")
+    public_price = _to_decimal(price.get("public_price"))
+    rate = _to_decimal(price.get("rate"))
+
+    active = TnsHistoriquePrixProduit.query.filter_by(
+        produit_id=product.id,
+        date_fin=None,
+    ).order_by(TnsHistoriquePrixProduit.date_debut.desc()).first()
+
+    if active and (
+        active.base_remboursement == base_price
+        and active.prix_public == public_price
+        and active.taux_remboursement == rate
+    ):
+        return active
+
+    if active:
+        active.date_fin = price_date - timedelta(days=1)
+
+    history = TnsHistoriquePrixProduit(
+        produit_id=product.id,
+        prix_public=public_price,
+        base_remboursement=base_price,
+        taux_remboursement=rate,
+        date_debut=price_date,
+        date_fin=_parse_external_date(price.get("end_date")),
+        motif_changement="Workflow SIAMU Medical Ref",
+        created_by=getattr(getattr(g, "current_user", None), "username", None),
+    )
+    db.session.add(history)
+    return history
+
+
+def _external_product_prices(payload):
+    prices = payload.get("prices") or []
+    if payload.get("operation") == "update" and any("is_modified" in price for price in prices):
+        modified_prices = [price for price in prices if price.get("is_modified")]
+        return modified_prices or prices
+    return prices
+
+
+def _external_product_targets(values, prices):
+    targets = set()
+    for price in prices:
+        ref_type = str(price.get("ref_type_code") or price.get("ref_type") or "").upper()
+        if "TNS" in ref_type:
+            targets.add("TNS")
+        elif "CNSS" in ref_type:
+            targets.add("CNSS")
+
+    if values.get("tns_supported"):
+        targets.add("TNS")
+
+    if not targets or any(target != "TNS" for target in targets):
+        targets.add("CNSS")
+
+    return targets
+
+
+def _select_prices_for_regime(prices, regime):
+    selected = [
+        price for price in prices
+        if regime in str(price.get("ref_type_code") or price.get("ref_type") or "").upper()
+    ]
+    if selected:
+        return selected
+    return prices if regime == "CNSS" else []
+
+
+def _first_price_for_regime(prices, regime):
+    selected = _select_prices_for_regime(prices, regime)
+    return selected[0] if selected else None
+
+
+def _merge_extra_info(current, values, prices):
+    extra = current or {}
+    if not isinstance(extra, dict):
+        extra = {"previous_extra_info": extra}
+    extra.update({
+        "external_values": values,
+        "external_prices": prices,
+    })
+    return extra
+
+
+def _parse_external_date(value):
+    if not value:
+        return None
+    if hasattr(value, "date") and not isinstance(value, date_type):
+        return value.date()
+    if isinstance(value, date_type):
+        return value
+    try:
+        return datetime.strptime(str(value)[:10], "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def _to_decimal(value):
+    if value in (None, ""):
+        return None
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _to_int(value):
+    if value in (None, ""):
+        return None
+    try:
+        return int(Decimal(str(value)))
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def _to_rate_string(value):
+    if value in (None, ""):
+        return None
+    dec = _to_decimal(value)
+    if dec is None:
+        return str(value)
+    rate = format(dec.normalize(), "f")
+    return rate.rstrip("0").rstrip(".") if "." in rate else rate
+
+
+def _normalize_tns_status(status):
+    normalized = str(status or "").strip().upper()
+    if not normalized:
+        return None
+    if normalized in ("R", "TPC", "EP"):
+        return normalized
+    if "ENTENTE" in normalized:
+        return "EP"
+    if "TPC" in normalized:
+        return "TPC"
+    if "REMBOURS" in normalized:
+        return "R"
+    return normalized[:10]
 
 
 # ---------------------------------------------------------------------------

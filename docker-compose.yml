@@ -21,7 +21,8 @@ services:
   # ---------- Web API ----------
   refamu-proxy:
     build: .
-    image: liksoft/refamu-api:latest
+    image: liksoft/refamu-api:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/arm64}
     container_name: refamu-proxy
     restart: unless-stopped
     ports:
@@ -76,7 +77,8 @@ services:
   # ---------- Consumer (crawler) ----------
   refamu-consumer:
     build: .
-    image: liksoft/refamu-api:latest
+    image: liksoft/refamu-api:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/arm64}
     container_name: refamu-consumer
     restart: unless-stopped
     depends_on:
@@ -109,7 +111,8 @@ services:
       context: ./web
       args:
         NEXT_PUBLIC_API_URL: http://refamu-proxy:5001
-    image: liksoft/refamu-web:latest
+    image: liksoft/refamu-web:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/arm64}
     container_name: refamu-web
     restart: unless-stopped
     ports:
@@ -123,12 +126,27 @@ services:
       - NEXT_PUBLIC_API_USER=admin
       - NEXT_PUBLIC_API_PASSWORD=password123
 
+  # ---------- Local HTTPS reverse proxy ----------
+  refamu-local-ssl:
+    image: nginx:1.27-alpine
+    container_name: refamu-local-ssl
+    restart: unless-stopped
+    depends_on:
+      - refamu-web
+    ports:
+      - "3280:80"
+      - "4443:443"
+    volumes:
+      - ./local_ssl/nginx/refamu-local-ssl.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./local_ssl/certs:/etc/nginx/certs:ro
+
   # ---------- RabbitMQ Publisher (notification dispatch) ----------
   refamu-rmq-publisher:
     build:
       context: .
       dockerfile: Dockerfile.publisher
-    image: liksoft/refamu-publisher:latest
+    image: liksoft/refamu-publisher:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/arm64}
     container_name: refamu-rmq-publisher
     restart: unless-stopped
     depends_on:
@@ -153,7 +171,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.consumer
-    image: liksoft/refamu-consumer:latest
+    image: liksoft/refamu-consumer:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/arm64}
     container_name: refamu-rmq-consumer
     restart: unless-stopped
     depends_on:
@@ -178,7 +197,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.patient-consumer
-    image: liksoft/refamu-patient-consumer:latest
+    image: liksoft/refamu-patient-consumer:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/arm64}
     container_name: refamu-patient-consumer
     restart: unless-stopped
     depends_on:

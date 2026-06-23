@@ -1,0 +1,27 @@
+services:
+  siamu-refamu-consumer:
+    image: liksoft/siamu-consumer-service:${SIAMU_CONSUMER_VERSION:-v1.1.1-refamu-test}
+    platform: ${TARGET_PLATFORM:-linux/arm64}
+    container_name: siamu_medical_ref-refamu-consumer
+    restart: unless-stopped
+    environment:
+      RABBITMQ_HOST: host.docker.internal
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_VHOST: refamu
+      RABBITMQ_USER: supermeister
+      RABBITMQ_PASSWORD: Dharma2025
+      RABBITMQ_EXCHANGE: siamu.prestataire.prod.1
+      RABBITMQ_EXCHANGE_TYPE: fanout
+      RABBITMQ_QUEUE: siamu_medical_ref_refamu_queue
+      RABBITMQ_PREFETCH: "10"
+      ODOO_URL: http://web:8069
+      ODOO_DATABASE: db-ref-prod
+      ODOO_USER: APP_USER_SIAMU
+      ODOO_PASSWORD: RefamuTest2026!
+      LOG_LEVEL: INFO
+    networks:
+      - siamu_medical_ref_default
+
+networks:
+  siamu_medical_ref_default:
+    external: true

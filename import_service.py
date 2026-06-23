@@ -12,7 +12,7 @@ import threading
 import time
 import uuid
 import unicodedata
-from datetime import datetime
+from datetime import datetime, date
 from typing import Any, Dict, List, Optional, Tuple
 
 import openpyxl
@@ -80,12 +80,25 @@ FIELD_LABEL_MAP: Dict[str, Dict[str, str]] = {
     },
     "produits": {
         "code": "code", "nom commercial": "label", "nom_commercial": "label",
-        "dci": "dci", "forme": "form", "type": "drug_type",
+        "dci": "dci", "forme": "form", "forme pharmaceutique": "form",
+        "type": "drug_type",
         "type medicament": "drug_type", "type_medicament": "drug_type",
+        "type de medicament": "drug_type", "type de médicament": "drug_type",
         "dosage": "dosage", "groupe therapeutique": "therapeutic_group",
         "groupe_therapeutique": "therapeutic_group",
         "type emballage": "packaging", "type_emballage": "packaging",
-        "quantite": "quantity", "quantité": "quantity", "statut": "status",
+        "type d'emballage": "packaging",
+        "quantite": "quantity", "quantité": "quantity",
+        "quantite de presentation": "quantity",
+        "quantité de présentation": "quantity",
+        "unite": "presentation_unit", "unité": "presentation_unit",
+        "unite de presentation": "presentation_unit",
+        "unité de présentation": "presentation_unit",
+        "statut": "status",
+        "prix public": "public_price", "prix_public": "public_price",
+        "pbr": "base_price", "base remboursement": "base_price",
+        "base_remboursement": "base_price", "taux": "rate",
+        "taux remboursement": "rate", "taux_remboursement": "rate",
     },
     "tarifs": {
         "type entite": "entity_type", "type_entite": "entity_type", "entity_type": "entity_type",
@@ -205,6 +218,17 @@ FIELD_LABEL_MAP: Dict[str, Dict[str, str]] = {
         "nom employeur": "employer_name", "employer_name": "employer_name",
         "actif": "active", "active": "active",
     },
+}
+
+# Fields accepted by the import UI but not stored on the main model table.
+# For CNSS products, prices live in `tarifs` with entity_type="medicament".
+EXTRA_IMPORT_FIELDS: Dict[str, List[dict]] = {
+    "produits": [
+        {"key": "public_price", "label": "Prix Public", "required": False, "is_upsert_key": False},
+        {"key": "base_price", "label": "PBR", "required": False, "is_upsert_key": False},
+        {"key": "rate", "label": "Taux", "required": False, "is_upsert_key": False},
+        {"key": "presentation_unit", "label": "Unité de Présentation", "required": False, "is_upsert_key": False},
+    ],
 }
 
 
@@ -342,6 +366,10 @@ def auto_map_columns(
         writable = config.get("writable", [])
         valid_api_keys = list(writable)
         reverse_map = {}
+    valid_api_keys.extend(
+        field["key"] for field in EXTRA_IMPORT_FIELDS.get(model_slug, [])
+        if field["key"] not in valid_api_keys
+    )
 
     label_map = FIELD_LABEL_MAP.get(model_slug, {})
 
@@ -451,6 +479,7 @@ def get_model_fields(model_slug: str, model_registry: dict) -> List[dict]:
             "required": key in upsert_api_keys,
             "is_upsert_key": key in upsert_api_keys,
         })
+    fields.extend(EXTRA_IMPORT_FIELDS.get(model_slug, []))
 
     return fields
 
@@ -513,6 +542,112 @@ def _coerce_value(model_class, db_col: str, value):
     return value
 
 
+def _parse_decimal_import(value) -> Optional[float]:
+    """Parse a French/Excel decimal value from an import row."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    cleaned = str(value).strip().replace("%", "").replace(" ", "").replace(",", ".")
+    if not cleaned:
+        return None
+    try:
+        return float(cleaned)
+    except (ValueError, TypeError):
+        return None
+
+
+def _normalise_rate(value) -> Optional[float]:
+    rate = _parse_decimal_import(value)
+    if rate is not None and 0 < rate <= 1:
+        return round(rate * 100, 2)
+    return rate
+
+
+def _apply_product_extra_import_fields(product, mapped: Dict[str, Any]):
+    if not hasattr(product, "extra_info"):
+        return
+
+    updates = {}
+    public_price = _parse_decimal_import(mapped.get("public_price"))
+    if public_price is not None:
+        updates["prix_public"] = public_price
+
+    presentation_unit = str(mapped.get("presentation_unit") or "").strip()
+    if presentation_unit:
+        updates["unite_presentation"] = presentation_unit
+
+    if updates:
+        extra_info = product.extra_info if isinstance(product.extra_info, dict) else {}
+        product.extra_info = {**extra_info, **updates}
+
+
+def _upsert_product_tarif(product, mapped: Dict[str, Any], user_id: Optional[int]):
+    """Create or update the CNSS reimbursement tariff for an imported product."""
+    base_price = _parse_decimal_import(mapped.get("base_price"))
+    rate = _normalise_rate(mapped.get("rate"))
+    public_price = _parse_decimal_import(mapped.get("public_price"))
+    effective_base = base_price if base_price is not None else public_price
+
+    _apply_product_extra_import_fields(product, mapped)
+
+    if effective_base is None and rate is None:
+        return None
+
+    from models import Tarif
+
+    rate_value = rate if rate is not None else 0
+    inam_share = round(effective_base * rate_value / 100, 2) if effective_base is not None else None
+    insured_share = round(effective_base - inam_share, 2) if effective_base is not None and inam_share is not None else None
+
+    current = Tarif.query.filter_by(
+        entity_type="medicament",
+        entity_code=product.code,
+        type_prestataire=None,
+        date_fin=None,
+    ).order_by(Tarif.date_debut.desc()).first()
+
+    if current:
+        same_values = (
+            _parse_decimal_import(current.base_remboursement) == effective_base
+            and _normalise_rate(current.taux_remboursement) == rate
+            and _parse_decimal_import(current.part_inam) == inam_share
+            and _parse_decimal_import(current.part_assure) == insured_share
+        )
+        if same_values:
+            return None
+        if current.date_debut == date.today():
+            current.base_remboursement = effective_base
+            current.taux_remboursement = str(rate) if rate is not None else None
+            current.part_inam = inam_share
+            current.part_assure = insured_share
+            if hasattr(current, "updated_by_id"):
+                current.updated_by_id = user_id
+            return "update", current
+        current.date_fin = date.today()
+
+    tarif = Tarif(
+        entity_type="medicament",
+        entity_code=product.code,
+        type_prestataire=None,
+        base_remboursement=effective_base,
+        taux_remboursement=str(rate) if rate is not None else None,
+        part_inam=inam_share,
+        part_assure=insured_share,
+        date_debut=date.today(),
+    )
+    if hasattr(tarif, "created_by_id"):
+        tarif.created_by_id = user_id
+    if hasattr(tarif, "publish_status"):
+        tarif.publish_status = "published"
+        if hasattr(tarif, "published_by_id"):
+            tarif.published_by_id = user_id
+        if hasattr(tarif, "published_at"):
+            tarif.published_at = datetime.utcnow()
+    db.session.add(tarif)
+    return "create", tarif
+
+
 # ---------------------------------------------------------------------------
 # Import worker
 # ---------------------------------------------------------------------------
@@ -539,6 +674,7 @@ def run_import(app, import_id: str):
     field_map = config.get("field_map")
     writable = list(field_map.values()) if field_map else config.get("writable", [])
     to_dict_fn = config["to_dict"]
+    tarif_to_dict_fn = MODEL_REGISTRY.get("tarifs", {}).get("to_dict")
     on_create = config.get("on_create")
     on_update = config.get("on_update")
 
@@ -581,6 +717,8 @@ def run_import(app, import_id: str):
 
             with _lock:
                 job["current_chunk"] = chunk_idx + 1
+
+            chunk_notifications = []
 
             for row_offset, raw_row in enumerate(chunk_rows):
                 row_num = start + row_offset + 1  # 1-based
@@ -639,7 +777,15 @@ def run_import(app, import_id: str):
                             existing.updated_by_id = user_id
                         if on_update:
                             on_update(existing)
+                        tarif_change = None
+                        if model_slug == "produits":
+                            tarif_change = _upsert_product_tarif(existing, mapped, user_id)
+                        db.session.flush()
                         savepoint.commit()
+                        chunk_notifications.append(("update", model_slug, existing.id, to_dict_fn(existing)))
+                        if tarif_change and tarif_to_dict_fn:
+                            tarif_action, tarif = tarif_change
+                            chunk_notifications.append(("update", "tarifs", tarif.id, tarif_to_dict_fn(tarif)))
                         with _lock:
                             job["updated"] += 1
                     else:
@@ -667,7 +813,15 @@ def run_import(app, import_id: str):
                         db.session.flush()  # get item.id for hooks
                         if on_create:
                             on_create(item)
+                        tarif_change = None
+                        if model_slug == "produits":
+                            tarif_change = _upsert_product_tarif(item, mapped, user_id)
+                        db.session.flush()
                         savepoint.commit()
+                        chunk_notifications.append(("create", model_slug, item.id, to_dict_fn(item)))
+                        if tarif_change and tarif_to_dict_fn:
+                            tarif_action, tarif = tarif_change
+                            chunk_notifications.append((tarif_action, "tarifs", tarif.id, tarif_to_dict_fn(tarif)))
                         with _lock:
                             job["created"] += 1
 
@@ -688,6 +842,8 @@ def run_import(app, import_id: str):
             # Commit the chunk
             try:
                 db.session.commit()
+                for action, entity_type, record_id, record_data in chunk_notifications:
+                    _notify_subscribers(action, entity_type, record_id, record_data)
             except Exception as e:
                 db.session.rollback()
                 with _lock:

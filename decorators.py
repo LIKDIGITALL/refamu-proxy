@@ -5,6 +5,7 @@ Provides JWT + API key dual auth, role-based access control, and key generation.
 
 import secrets
 import hashlib
+import logging
 from functools import wraps
 from datetime import datetime
 
@@ -13,6 +14,8 @@ from flask_jwt_extended import verify_jwt_in_request, get_jwt_identity
 
 from extensions import db
 from models import User, ApiKey
+
+logger = logging.getLogger(__name__)
 
 
 def _error_response(message, code):
@@ -86,14 +89,16 @@ def jwt_or_api_key_required(f):
         try:
             verify_jwt_in_request()
             user_id = get_jwt_identity()
-            user = User.query.filter_by(id=int(user_id), is_active=True).first()
-            if not user:
-                return _error_response("User not found or inactive", 401)
-            g.current_user = user
-            g.auth_method = "jwt"
-            return f(*args, **kwargs)
-        except Exception:
+        except Exception as exc:
+            logger.warning("JWT authentication failed: %s", exc, exc_info=True)
             return _error_response("Authentication required (JWT or API key)", 401)
+
+        user = User.query.filter_by(id=int(user_id), is_active=True).first()
+        if not user:
+            return _error_response("User not found or inactive", 401)
+        g.current_user = user
+        g.auth_method = "jwt"
+        return f(*args, **kwargs)
 
     return decorated
 
