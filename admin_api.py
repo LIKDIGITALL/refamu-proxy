@@ -511,7 +511,9 @@ MODEL_REGISTRY = {
         "model": Tarif,
         "field_map": {
             "entity_type": "entity_type", "entity_code": "entity_code",
-            "level_reference": "type_prestataire", "base_price": "base_remboursement",
+            "provider_type": "type_prestataire",
+            "type_prestataire": "type_prestataire",
+            "base_price": "base_remboursement",
             "rate": "taux_remboursement", "inam_share": "part_inam",
             "insured_share": "part_assure", "start_date": "date_debut", "end_date": "date_fin",
         },
@@ -522,7 +524,9 @@ MODEL_REGISTRY = {
     "sejours": {
         "model": SejourHospitalier,
         "field_map": {
-            "level_reference": "type_prestataire", "room_type": "salle_hospitalisation",
+            "provider_type": "type_prestataire",
+            "type_prestataire": "type_prestataire",
+            "room_type": "salle_hospitalisation",
             "duration_name": "libelle_duree_sejour", "duration_min": "jour_debut",
             "duration_max": "jour_fin", "base_price": "base_remboursement",
             "rate": "taux_prise_en_charge",
@@ -1388,7 +1392,16 @@ def _persist_external_admission_request(payload, consumer_data):
         if not item.get("is_modified", True):
             continue
 
-        type_prestataire = str(item.get("level_reference") or "").strip()
+        type_prestataire = str(
+            item.get("provider_type")
+            or item.get("type_prestataire")
+            or item.get("level")
+            or ""
+        ).strip()
+        if not type_prestataire:
+            legacy_level = str(item.get("level_reference") or "").strip()
+            if legacy_level and not legacy_level.isdigit():
+                type_prestataire = legacy_level
         room_type = str(item.get("room_type") or "").strip()
         duration_name = str(item.get("duration_name") or "").strip()
 

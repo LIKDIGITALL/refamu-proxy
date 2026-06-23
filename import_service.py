@@ -51,6 +51,37 @@ def _cleanup_old_jobs():
 # Upsert key registry — unique constraint columns per model (DB column names)
 # ---------------------------------------------------------------------------
 
+def _normalize_import_dimensions(mapped: Dict[str, Any], model_slug: str) -> Dict[str, Any]:
+    """Map spreadsheet 2D columns to DB storage (type_prestataire + care level)."""
+    if model_slug not in ("tarifs", "sejours"):
+        return mapped
+
+    from price_dimension_utils import resolve_price_dimensions
+
+    provider_type = str(
+        mapped.get("provider_type")
+        or mapped.get("type_prestataire")
+        or ""
+    ).strip()
+    level_ref = str(
+        mapped.get("level_reference")
+        or mapped.get("niveau_soins")
+        or mapped.get("level")
+        or ""
+    ).strip()
+    if not provider_type and level_ref and not level_ref.isdigit():
+        provider_type = level_ref
+        level_ref = ""
+
+    dims = resolve_price_dimensions(provider_type, niveau_soins=level_ref or None)
+    if dims.get("provider_type"):
+        mapped["provider_type"] = dims["provider_type"]
+        mapped["type_prestataire"] = dims["provider_type"]
+    if dims.get("level_reference"):
+        mapped["level_reference"] = dims["level_reference"]
+    return mapped
+
+
 IMPORT_UPSERT_KEYS: Dict[str, List[str]] = {
     "actes": ["code"],
     "produits": ["code"],
@@ -103,7 +134,9 @@ FIELD_LABEL_MAP: Dict[str, Dict[str, str]] = {
     "tarifs": {
         "type entite": "entity_type", "type_entite": "entity_type", "entity_type": "entity_type",
         "code entite": "entity_code", "code_entite": "entity_code", "entity_code": "entity_code",
-        "type prestataire": "level_reference", "type_prestataire": "level_reference",
+        "type prestataire": "provider_type", "type_prestataire": "provider_type",
+        "niveau soins": "level_reference", "niveau_soins": "level_reference",
+        "niveau": "level_reference",
         "base remboursement": "base_price", "base_remboursement": "base_price",
         "taux remboursement": "rate", "taux_remboursement": "rate",
         "part cnss": "inam_share", "part_cnss": "inam_share", "part_inam": "inam_share",
@@ -112,7 +145,8 @@ FIELD_LABEL_MAP: Dict[str, Dict[str, str]] = {
         "date fin": "end_date", "date_fin": "end_date",
     },
     "sejours": {
-        "type prestataire": "level_reference", "type_prestataire": "level_reference",
+        "type prestataire": "provider_type", "type_prestataire": "provider_type",
+        "niveau soins": "level_reference", "niveau_soins": "level_reference",
         "salle hospitalisation": "room_type", "salle_hospitalisation": "room_type",
         "salle": "room_type",
         "libelle duree sejour": "duration_name", "libelle_duree_sejour": "duration_name",
@@ -735,6 +769,8 @@ def run_import(app, import_id: str):
                 for api_key, static_val in static_values.items():
                     if api_key not in mapped and static_val != "":
                         mapped[api_key] = static_val
+
+                mapped = _normalize_import_dimensions(mapped, model_slug)
 
                 # Check upsert keys are present
                 filter_kwargs = {}
