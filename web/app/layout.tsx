@@ -10,6 +10,10 @@ const geistMono = Geist_Mono({ variable: '--font-geist-mono', subsets: ['latin']
 export const metadata: Metadata = {
   title: 'REFERAMU | Référentiel Actes & Médicaments AMU',
   description: 'Consultez le référentiel des actes médicaux et produits pharmaceutiques pris en charge par l\'AMU (CNSS et TNS) au Togo. Tarifs, taux de remboursement et historique des prix.',
+  icons: {
+    icon: '/logo-refamu.png',
+    apple: '/logo-refamu.png',
+  },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

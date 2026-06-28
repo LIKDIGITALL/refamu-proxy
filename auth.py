@@ -65,6 +65,7 @@ def login():
             "refresh_token": refresh_token,
             "username": user.username,
             "roles": user.get_roles(),
+            "permissions": user.get_permissions(),
         },
     ), 200
 

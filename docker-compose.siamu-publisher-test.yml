@@ -1,0 +1,8 @@
+services:
+  siamu-publisher:
+    image: liksoft/siamu-publisher-service:${SIAMU_PUBLISHER_VERSION:-v1.0.0-refamu-test}
+    platform: ${TARGET_PLATFORM:-linux/arm64}
+    restart: "no"
+    environment:
+      RUN_MODE: once
+      MODELS_TO_PUBLISH: siamu.medical.admission.act

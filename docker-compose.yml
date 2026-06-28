@@ -1,15 +1,13 @@
-version: "3.8"
-
 services:
   # ---------- PostgreSQL ----------
-  postgres:
+  refamu-postgres:
     image: postgres:16-alpine
-    container_name: prestaplus-db
+    container_name: refamu-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: prestaplus
       POSTGRES_PASSWORD: prestaplus
-      POSTGRES_DB: prestaplus
+      POSTGRES_DB: refamu
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
@@ -21,21 +19,22 @@ services:
       retries: 5
 
   # ---------- Web API ----------
-  prestaplus-proxy:
-    # image: liksoft/refamu-cnss-proxy:latest
+  refamu-proxy:
     build: .
-    container_name: prestaplus-proxy
+    image: liksoft/refamu-api:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/arm64}
+    container_name: refamu-proxy
     restart: unless-stopped
     ports:
       - "5001:5001"
     depends_on:
-      postgres:
+      refamu-postgres:
         condition: service_healthy
     environment:
       # PrestaPlus target
       - PRESTAPLUS_BASE_URL=https://prestaplus.inam.tg
       # Database
-      - DATABASE_URL=postgresql://prestaplus:prestaplus@postgres:5432/prestaplus
+      - DATABASE_URL=postgresql://prestaplus:prestaplus@refamu-postgres:5432/refamu
       # JWT — CHANGE IN PRODUCTION
       - JWT_SECRET_KEY=change-me-in-production
       - JWT_ACCESS_TOKEN_EXPIRES=3600
@@ -58,6 +57,16 @@ services:
       # Default API admin user (created on first boot)
       - API_ADMIN_USER=admin
       - API_ADMIN_PASSWORD=password123
+      # Publisher service URL for notifications
+      - PUBLISHER_URL=http://refamu-rmq-publisher:8080
+      - API_KEY=${API_KEY:-refamu-publisher-key-2026}
+      # Bridge publish (diseases/ALD → siamu.bridge)
+      - BRIDGE_EXCHANGE=siamu.bridge
+      - BRIDGE_ENABLED=true
+      # Master password for backup/restore (CHANGE IN PRODUCTION)
+      - MASTER_PASSWORD=${MASTER_PASSWORD:-refamu-master-2026}
+    volumes:
+      - backups:/app/backups
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5001/api/v1/health')\""]
       interval: 15s
@@ -66,43 +75,159 @@ services:
       start_period: 15s
 
   # ---------- Consumer (crawler) ----------
-  prestaplus-consumer:
-    # image: liksoft/refamu-cnss-proxy:latest
+  refamu-consumer:
     build: .
-    container_name: prestaplus-consumer
+    image: liksoft/refamu-api:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/arm64}
+    container_name: refamu-consumer
     restart: unless-stopped
     depends_on:
-      postgres:
+      refamu-postgres:
         condition: service_healthy
-      prestaplus-proxy:
+      refamu-proxy:
         condition: service_started
+      refamu-rmq-publisher:
+        condition: service_healthy
     entrypoint: ["python", "consumer.py"]
     command: []
     environment:
       - PRESTAPLUS_BASE_URL=https://prestaplus.inam.tg
-      - DATABASE_URL=postgresql://prestaplus:prestaplus@postgres:5432/prestaplus
+      - DATABASE_URL=postgresql://prestaplus:prestaplus@refamu-postgres:5432/refamu
       - JWT_SECRET_KEY=change-me-in-production
       - CONSUMER_INTERVAL_SECONDS=30
       - CONSUMER_BATCH_SIZE=50
       - REQUEST_TIMEOUT=5
       - LOG_LEVEL=INFO
       - FLASK_APP=app.py
+      # Bridge publish (diseases/ALD → siamu.bridge)
+      - PUBLISHER_URL=http://refamu-rmq-publisher:8080
+      - API_KEY=${API_KEY:-}
+      - BRIDGE_EXCHANGE=siamu.bridge
+      - BRIDGE_ENABLED=true
 
   # ---------- Next.js Web App ----------
-  prestaplus-web:
-    # image: liksoft/refamu-cnss-web:latest
-    build: ./web
-    container_name: prestaplus-web
+  refamu-web:
+    build:
+      context: ./web
+      args:
+        NEXT_PUBLIC_API_URL: http://refamu-proxy:5001
+    image: liksoft/refamu-web:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/arm64}
+    container_name: refamu-web
     restart: unless-stopped
     ports:
       - "3200:3000"
     depends_on:
-      prestaplus-proxy:
+      refamu-proxy:
         condition: service_healthy
     environment:
-      - NEXT_PUBLIC_API_URL=http://prestaplus-proxy:5001
+      - NEXT_PUBLIC_API_URL=http://refamu-proxy:5001
+      - MQ_CONSUMER_URL=http://refamu-rmq-consumer:8081
       - NEXT_PUBLIC_API_USER=admin
       - NEXT_PUBLIC_API_PASSWORD=password123
 
+  # ---------- Local HTTPS reverse proxy ----------
+  refamu-local-ssl:
+    image: nginx:1.27-alpine
+    container_name: refamu-local-ssl
+    restart: unless-stopped
+    depends_on:
+      - refamu-web
+    ports:
+      - "3280:80"
+      - "4443:443"
+    volumes:
+      - ./local_ssl/nginx/refamu-local-ssl.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./local_ssl/certs:/etc/nginx/certs:ro
+
+  # ---------- RabbitMQ Publisher (notification dispatch) ----------
+  refamu-rmq-publisher:
+    build:
+      context: .
+      dockerfile: Dockerfile.publisher
+    image: liksoft/refamu-publisher:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/arm64}
+    container_name: refamu-rmq-publisher
+    restart: unless-stopped
+    depends_on:
+      refamu-postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    networks:
+      - default
+      - rabbitmq_net
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8080/health')\""]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+
+  # ---------- RabbitMQ Consumer (request/reply) ----------
+  refamu-rmq-consumer:
+    build:
+      context: .
+      dockerfile: Dockerfile.consumer
+    image: liksoft/refamu-consumer:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/arm64}
+    container_name: refamu-rmq-consumer
+    restart: unless-stopped
+    depends_on:
+      refamu-postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    networks:
+      - default
+      - rabbitmq_net
+    ports:
+      - "8081:8081"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8081/health')\""]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+
+  # ---------- Patient Ingest Consumer (CARDAMU → RefAMU) ----------
+  refamu-patient-consumer:
+    build:
+      context: .
+      dockerfile: Dockerfile.patient-consumer
+    image: liksoft/refamu-patient-consumer:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/arm64}
+    container_name: refamu-patient-consumer
+    restart: unless-stopped
+    depends_on:
+      refamu-postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    networks:
+      - default
+      - rabbitmq_net
+    environment:
+      - DATABASE_URL=postgresql://prestaplus:prestaplus@refamu-postgres:5432/refamu
+      - PATIENT_INGEST_HEALTH_PORT=8082
+      - BRIDGE_EXCHANGE=siamu.bridge
+      - BRIDGE_ENABLED=true
+    ports:
+      - "8085:8082"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8082/health')\""]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+
+networks:
+  rabbitmq_net:
+    external: true
+    name: rabbitmq_rabbitmq_network
+
 volumes:
   pgdata:
+  backups:

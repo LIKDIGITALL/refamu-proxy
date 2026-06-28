@@ -223,8 +223,8 @@ class ExcelParser:
             return float(value)
         if isinstance(value, str):
             try:
-                # Gère les formats avec virgule ou point
-                value = value.replace(',', '.').replace(' ', '').strip()
+                # Gère les formats avec virgule, point et pourcentage
+                value = value.replace(',', '.').replace(' ', '').replace('%', '').strip()
                 return float(value) if value else None
             except ValueError:
                 return None
@@ -612,6 +612,127 @@ class ExcelParser:
             'structure': 'hierarchical'
         }
 
+    def _detect_multi_provider_columns(
+        self, file_path: str, sheet_name: str, df: pd.DataFrame,
+        niveaux_prestataire: Optional[List[str]], header_row: int
+    ) -> Optional[Dict[str, Dict[str, str]]]:
+        """
+        Détecte les colonnes de prix spécifiques à chaque niveau de prestataire
+        pour les feuilles multi-prestataires.
+
+        Retourne un dict {niveau: {'prix_col': col_name, 'pbr_col': col_name}} ou None.
+
+        Cas gérés:
+        1. Colonnes nommées avec niveau dans le nom: "PRIX DE L'ACTE USP I", "PRIX DE L'ACTE USP II"
+        2. En-têtes fusionnés avec sous-headers: Row 1 = "PRIX DE L'ACTE" (merged), Row 2 = "POLYCLINIQUE" / "CHP"
+        """
+        if not niveaux_prestataire or len(niveaux_prestataire) < 2:
+            return None
+
+        import re as _re
+        col_names = [str(c).strip() for c in df.columns]
+
+        def _niveau_matches_col(niveau: str, col_text: str) -> bool:
+            """Vérifie si un niveau correspond à un texte de colonne avec frontières de mot."""
+            # Ex: "USP I" doit matcher "PRIX DE L'ACTE USP I" mais PAS "PRIX DE L'ACTE USP II"
+            pattern = r'\b' + _re.escape(niveau.upper()) + r'\b'
+            return bool(_re.search(pattern, col_text.upper()))
+
+        # Cas B: Colonnes nommées avec le niveau dans le header
+        # Ex: "PRIX DE L'ACTE USP I", "PRIX DE L'ACTE USP II"
+        niveau_col_map = {}
+        for niveau in niveaux_prestataire:
+            for col in col_names:
+                col_upper = col.upper()
+                if 'PRIX' in col_upper and 'TAUX' not in col_upper and 'BASE' not in col_upper and 'REMBOURSEMENT' not in col_upper:
+                    if _niveau_matches_col(niveau, col):
+                        niveau_col_map.setdefault(niveau, {})['prix_col'] = col
+
+        if len(niveau_col_map) == len(niveaux_prestataire):
+            # Toutes les colonnes trouvées par nom — chercher aussi les PBR par niveau
+            for niveau in niveaux_prestataire:
+                for col in col_names:
+                    col_upper = col.upper()
+                    if ('BASE' in col_upper or 'REMBOURSEMENT' in col_upper) and 'TAUX' not in col_upper:
+                        if _niveau_matches_col(niveau, col):
+                            niveau_col_map[niveau]['pbr_col'] = col
+            return niveau_col_map
+
+        # Cas A: En-têtes fusionnés — lire les sous-headers depuis openpyxl
+        # Détecter si on a des colonnes "Unnamed:" après une colonne PRIX
+        has_unnamed_after_prix = False
+        for i, col in enumerate(col_names):
+            if 'PRIX' in col.upper() and 'TAUX' not in col.upper():
+                if i + 1 < len(col_names) and col_names[i + 1].startswith('Unnamed'):
+                    has_unnamed_after_prix = True
+                    break
+
+        if not has_unnamed_after_prix:
+            return None
+
+        # Lire les sous-headers (Row 2 dans Excel = header_row + 2 en 1-based)
+        wb = load_workbook(file_path, data_only=True)
+        ws = wb[sheet_name]
+        sub_header_row = header_row + 2  # Excel 1-based: header_row=0 → Excel row 1 is header, row 2 is sub-header
+
+        # Lire les sous-headers et les mapper aux colonnes du DataFrame
+        sub_headers = {}
+        for col_idx in range(1, ws.max_column + 1):
+            val = ws.cell(row=sub_header_row, column=col_idx).value
+            if val and isinstance(val, str):
+                val_upper = val.strip().upper()
+                # Mapper le sous-header au nom de colonne dans le DataFrame (col_idx - 1 = df col index)
+                df_col_idx = col_idx - 1
+                if df_col_idx < len(col_names):
+                    sub_headers[col_names[df_col_idx]] = val_upper
+
+        wb.close()
+
+        # Maintenant mapper les niveaux aux colonnes
+        # Identifier les colonnes PRIX et PBR par groupe
+        prix_cols = []  # (df_col_name, sub_header_niveau)
+        pbr_cols = []
+
+        for i, col in enumerate(col_names):
+            col_upper = col.upper()
+            sub = sub_headers.get(col)
+
+            if sub and any(_niveau_matches_col(nv, sub) for nv in niveaux_prestataire):
+                # Cette colonne a un sous-header correspondant à un niveau
+                if 'BASE' in col_upper or 'REMBOURSEMENT' in col_upper or (i > 0 and ('BASE' in col_names[i-1].upper() or 'REMBOURSEMENT' in col_names[i-1].upper())):
+                    pbr_cols.append((col, sub))
+                elif 'PRIX' in col_upper or (i > 0 and 'PRIX' in col_names[i-1].upper() and col.startswith('Unnamed')):
+                    prix_cols.append((col, sub))
+                else:
+                    # Colonne Unnamed qui suit une colonne PRIX ou PBR
+                    # Chercher la colonne parente (la dernière colonne nommée avant)
+                    parent_col = None
+                    for j in range(i - 1, -1, -1):
+                        if not col_names[j].startswith('Unnamed'):
+                            parent_col = col_names[j]
+                            break
+                    if parent_col:
+                        parent_upper = parent_col.upper()
+                        if 'BASE' in parent_upper or 'REMBOURSEMENT' in parent_upper:
+                            pbr_cols.append((col, sub))
+                        elif 'PRIX' in parent_upper and 'TAUX' not in parent_upper:
+                            prix_cols.append((col, sub))
+
+        # Construire le mapping final
+        niveau_col_map = {}
+        for niveau in niveaux_prestataire:
+            for col, sub in prix_cols:
+                if _niveau_matches_col(niveau, sub):
+                    niveau_col_map.setdefault(niveau, {})['prix_col'] = col
+            for col, sub in pbr_cols:
+                if _niveau_matches_col(niveau, sub):
+                    niveau_col_map.setdefault(niveau, {})['pbr_col'] = col
+
+        if len(niveau_col_map) >= 2:
+            return niveau_col_map
+
+        return None
+
     def parse_labo_imagerie(self, file_path: str) -> List[Dict[str, Any]]:
         """
         Parse le fichier des actes labo/imagerie/consultations
@@ -666,6 +787,16 @@ class ExcelParser:
                 if col_positions is None:
                     df.columns = [str(c).strip() if not pd.isna(c) else f'col_{i}' for i, c in enumerate(df.columns)]
 
+                # Détecter les colonnes multi-prestataires
+                multi_provider_cols = None
+                if col_positions is None and niveaux_prestataire and len(niveaux_prestataire) >= 2:
+                    multi_provider_cols = self._detect_multi_provider_columns(
+                        file_path, sheet_name, df, niveaux_prestataire,
+                        structure.get('header_row', 0)
+                    )
+                    if multi_provider_cols:
+                        logger.info(f"Multi-provider columns detected for '{sheet_name}': {multi_provider_cols}")
+
                 # Default section = sheet category name (ex: "LABORATOIRE", "IMAGERIE")
                 # Used when actes appear before any section header in a sheet
                 default_section = acte_type.upper() if acte_type else sheet_name
@@ -709,8 +840,18 @@ class ExcelParser:
                         # Normaliser le taux
                         taux = self.normalize_taux(taux)
                     else:
+                        # Colonnes gérées par multi-provider (à exclure du matching générique)
+                        multi_provider_col_names = set()
+                        if multi_provider_cols:
+                            for niv_cols in multi_provider_cols.values():
+                                multi_provider_col_names.update(niv_cols.values())
+
                         # En-têtes nommés
                         for col in df.columns:
+                            # Skip colonnes gérées par multi-provider
+                            if col in multi_provider_col_names:
+                                continue
+
                             val = row.get(col)
                             col_str = str(col) if not pd.isna(col) else ''
                             col_lower = col_str.lower()
@@ -745,6 +886,18 @@ class ExcelParser:
                     # Traiter base_remb = 0 comme None (pas de prix réel)
                     if base_remb is not None and base_remb == 0:
                         base_remb = None
+
+                    # Détecter les section headers placés en col CODE au lieu de col LIBELLE
+                    # Ex: "SOINS INFIRMIERS ET ACTES MEDICAUX" en col A, col B vide
+                    import re as _re2
+                    if code and not libelle and base_remb is None:
+                        code_str = str(code).strip()
+                        # Un vrai code médical matche [A-Z]\d{2,3} (ex: S100, P152, Q300)
+                        is_real_code = bool(_re2.match(r'^[A-Z]\d{2,3}$', code_str))
+                        if not is_real_code and code_str.upper() != "CODE DE L'ACTE":
+                            # C'est un section header en col A
+                            libelle = code
+                            code = None
 
                     # Détecte les lignes de catégorie/sous-section (pas de code)
                     if libelle and code is None:
@@ -875,11 +1028,23 @@ class ExcelParser:
                         # Si plusieurs niveaux (ex: CHU et INH), créer une entrée par niveau
                         if niveaux_prestataire and len(niveaux_prestataire) > 0:
                             for niveau in niveaux_prestataire:
-                                results.append({
+                                niveau_entry = {
                                     **entry,
                                     'type_prestataire': niveau,
                                     'niveaux_prestataire': niveaux_prestataire,
-                                })
+                                }
+                                # Override base_remboursement avec le prix spécifique au niveau
+                                if multi_provider_cols and niveau in multi_provider_cols:
+                                    niv_cols = multi_provider_cols[niveau]
+                                    # Priorité: PBR spécifique > prix spécifique > base_remb générique
+                                    niv_pbr = self.parse_decimal(row.get(niv_cols.get('pbr_col'))) if 'pbr_col' in niv_cols else None
+                                    niv_prix = self.parse_decimal(row.get(niv_cols.get('prix_col'))) if 'prix_col' in niv_cols else None
+                                    niv_base = niv_pbr if niv_pbr is not None else niv_prix
+                                    # Traiter 0 comme None (acte non disponible pour ce niveau)
+                                    if niv_base is not None and niv_base == 0:
+                                        niv_base = None
+                                    niveau_entry['base_remboursement'] = niv_base
+                                results.append(niveau_entry)
                         else:
                             # Pas de niveau identifié, ajouter sans niveau
                             results.append({
@@ -1122,9 +1287,83 @@ class ExcelParser:
 
         return results
 
+    # Mapping colonnes Excel produits → champs internes
+    PRODUIT_COL_MAPPING = {
+        'code produit': ('code_produit', 'str'),
+        'nom du médicament': ('nom_medicament', 'str'),
+        'nom du medicament': ('nom_medicament', 'str'),
+        'classe pharmacothérapeutique': ('classe_pharmacotherapeutique', 'str'),
+        'classe pharmacotherapeutique': ('classe_pharmacotherapeutique', 'str'),
+        'dci': ('dci', 'str'),
+        'forme pharmaceutique': ('forme', 'str'),
+        'forme': ('forme', 'str'),
+        'dosage': ('dosage', 'str'),
+        'quantité de présentation': ('quantite', 'int'),
+        'quantite de presentation': ('quantite', 'int'),
+        'quantité': ('quantite', 'int'),
+        'quantite': ('quantite', 'int'),
+        'qte': ('quantite', 'int'),
+        'unité de présentation': ('unite', 'str'),
+        'unite de presentation': ('unite', 'str'),
+        'unité': ('unite', 'str'),
+        'unite': ('unite', 'str'),
+        "type d'emballage": ('emballage', 'str'),
+        'emballage': ('emballage', 'str'),
+        'conditionnement': ('emballage', 'str'),
+        'type de médicament': ('type_produit', 'type'),
+        'type de medicament': ('type_produit', 'type'),
+        'type': ('type_produit', 'type'),
+        'prix public': ('prix_public', 'decimal'),
+        'pbr': ('base_remboursement', 'decimal'),
+        'base de remboursement': ('base_remboursement', 'decimal'),
+        'taux': ('taux_remboursement', 'taux'),
+        'statut': ('statut_remboursement', 'statut'),
+    }
+
+    def _resolve_produit_col(self, col_name: str) -> Optional[tuple]:
+        """Résout le mapping d'une colonne produit par nom exact"""
+        col_lower = col_name.lower().strip()
+        if col_lower in self.PRODUIT_COL_MAPPING:
+            return self.PRODUIT_COL_MAPPING[col_lower]
+        return None
+
+    def _parse_produit_value(self, value: Any, parse_type: str) -> Any:
+        """Parse une valeur selon le type attendu"""
+        if parse_type == 'str':
+            return self.clean_value(value)
+        elif parse_type == 'int':
+            return self.parse_int(value)
+        elif parse_type == 'decimal':
+            return self.parse_decimal(value)
+        elif parse_type == 'taux':
+            return self.normalize_taux(self.parse_decimal(value))
+        elif parse_type == 'type':
+            tp = self.clean_value(value)
+            if tp and isinstance(tp, str) and tp.upper() in ['GENERIQUE', 'PRINCEPS', 'G', 'P']:
+                return 'GENERIQUE' if tp.upper() in ['GENERIQUE', 'G'] else 'PRINCEPS'
+            return None
+        elif parse_type == 'statut':
+            raw = self.clean_value(value)
+            if raw and isinstance(raw, str):
+                s = raw.strip().upper()
+                if s in ('R', 'REMBOURSABLE'):
+                    return 'R'
+                elif s in ('E', 'EP', 'ENTENTE PREALABLE', 'ENTENTE PRÉALABLE'):
+                    return 'EP'
+                elif s == 'TPC':
+                    return 'TPC'
+                return raw.strip()
+            return None
+        return value
+
     def parse_produits_sante(self, file_path: str) -> List[Dict[str, Any]]:
         """
-        Parse le fichier des produits de santé remboursables
+        Parse le fichier des produits de santé remboursables.
+
+        Colonnes attendues:
+        Code produit, Nom du médicament, Classe pharmacothérapeutique, DCI,
+        Forme pharmaceutique, Dosage, Quantité de présentation, Unité de présentation,
+        Type d'emballage, Type de médicament, Prix public, PBR, Taux, Statut
         """
         logger.info(f"Parsing fichier produits santé: {file_path}")
         results = []
@@ -1136,90 +1375,48 @@ class ExcelParser:
                 logger.warning(f"Erreur lecture avec cellules fusionnées: {e}, utilisation de pandas standard")
                 df = pd.read_excel(file_path)
 
-            logger.info(f"Colonnes trouvées: {df.columns.tolist()}")
-
             # Normaliser les colonnes
             df.columns = df.columns.str.strip()
+            logger.info(f"Colonnes trouvées: {df.columns.tolist()}")
+
+            # Résoudre le mapping colonne → (champ, type) une seule fois
+            col_mappings = {}
+            unmapped = []
+            for col in df.columns:
+                mapping = self._resolve_produit_col(col)
+                if mapping:
+                    col_mappings[col] = mapping
+                else:
+                    unmapped.append(col)
+
+            if unmapped:
+                logger.warning(f"Colonnes non mappées: {unmapped}")
+
+            mapped_fields = {m[0] for m in col_mappings.values()}
+            logger.info(f"Champs mappés: {sorted(mapped_fields)}")
 
             for idx, row in df.iterrows():
-                code_produit = None
-                nom = None
-                dci = None
-                classe = None
-                forme = None
-                dosage = None
-                quantite = None
-                unite = None
-                emballage = None
-                type_produit = None
-                prix_public = None
-                base_remb = None
-                taux = None
-                statut = None
-
-                for col in df.columns:
+                item = {}
+                for col, (field, parse_type) in col_mappings.items():
                     val = row.get(col)
-                    col_lower = col.lower()
+                    item[field] = self._parse_produit_value(val, parse_type)
 
-                    if 'code' in col_lower and 'produit' in col_lower:
-                        code_produit = self.clean_value(val)
-                    elif 'nom' in col_lower or 'medicament' in col_lower or 'produit' in col_lower:
-                        nom = self.clean_value(val)
-                    elif 'dci' in col_lower or 'denomination' in col_lower:
-                        dci = self.clean_value(val)
-                    elif 'classe' in col_lower or 'pharmacotherapeutique' in col_lower:
-                        classe = self.clean_value(val)
-                    elif 'forme' in col_lower:
-                        forme = self.clean_value(val)
-                    elif 'dosage' in col_lower:
-                        dosage = self.clean_value(val)
-                    elif 'quantite' in col_lower or 'qte' in col_lower:
-                        quantite = self.parse_int(val)
-                    elif 'unite' in col_lower:
-                        unite = self.clean_value(val)
-                    elif 'emballage' in col_lower or 'conditionnement' in col_lower:
-                        emballage = self.clean_value(val)
-                    elif 'type' in col_lower and ('generique' in col_lower or 'princeps' in col_lower):
-                        type_produit = self.clean_value(val)
-                    elif 'type' in col_lower:
-                        tp = self.clean_value(val)
-                        if tp and isinstance(tp, str) and tp.upper() in ['GENERIQUE', 'PRINCEPS', 'G', 'P']:
-                            type_produit = 'GENERIQUE' if tp.upper() in ['GENERIQUE', 'G'] else 'PRINCEPS'
-                    elif 'prix' in col_lower and 'public' in col_lower:
-                        prix_public = self.parse_decimal(val)
-                    elif 'base' in col_lower or 'remboursement' in col_lower:
-                        base_remb = self.parse_decimal(val)
-                    elif 'taux' in col_lower:
-                        taux = self.parse_decimal(val)
-                    elif 'statut' in col_lower:
-                        raw = self.clean_value(val)
-                        if raw and isinstance(raw, str):
-                            s = raw.strip().upper()
-                            if s in ('R', 'REMBOURSABLE'):
-                                statut = 'R'
-                            elif s in ('E', 'EP', 'ENTENTE PREALABLE', 'ENTENTE PRÉALABLE'):
-                                statut = 'EP'
-                            elif s == 'TPC':
-                                statut = 'TPC'
-                            else:
-                                statut = raw.strip()
-
-                if nom:
+                if item.get('nom_medicament'):
                     results.append({
-                        'code_produit': code_produit,
-                        'nom_medicament': nom,
-                        'dci': dci,
-                        'classe_pharmacotherapeutique': classe,
-                        'forme': forme,
-                        'dosage': dosage,
-                        'quantite': quantite,
-                        'unite': unite,
-                        'emballage': emballage,
-                        'type_produit': type_produit,
-                        'prix_public': prix_public,
-                        'base_remboursement': base_remb,
-                        'taux_remboursement': taux,
-                        'statut_remboursement': statut
+                        'code_produit': item.get('code_produit'),
+                        'nom_medicament': item['nom_medicament'],
+                        'dci': item.get('dci'),
+                        'classe_pharmacotherapeutique': item.get('classe_pharmacotherapeutique'),
+                        'forme': item.get('forme'),
+                        'dosage': item.get('dosage'),
+                        'quantite': item.get('quantite'),
+                        'unite': item.get('unite'),
+                        'emballage': item.get('emballage'),
+                        'type_produit': item.get('type_produit'),
+                        'prix_public': item.get('prix_public'),
+                        'base_remboursement': item.get('base_remboursement'),
+                        'taux_remboursement': item.get('taux_remboursement'),
+                        'statut_remboursement': item.get('statut_remboursement'),
                     })
 
             logger.info(f"Parsed {len(results)} produits de santé")

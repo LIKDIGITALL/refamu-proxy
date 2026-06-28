@@ -26,7 +26,7 @@ fi
 # Create default API user if env vars are set (idempotent)
 if [ -n "$API_ADMIN_USER" ] && [ -n "$API_ADMIN_PASSWORD" ]; then
   echo "Ensuring API admin user exists..."
-  flask ensure-user "$API_ADMIN_USER" "$API_ADMIN_PASSWORD" --roles admin,manager,user
+  flask ensure-user "$API_ADMIN_USER" "$API_ADMIN_PASSWORD" --roles admin,manager,user --force
 fi
 
 # Execute the CMD

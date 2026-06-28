@@ -1,7 +1,7 @@
 'use client';
 
-import { ReactNode, useState, useEffect } from 'react';
-import { usePathname, useRouter } from 'next/navigation';
+import { ReactNode, useState, useEffect, Suspense } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
   Home,
@@ -13,9 +13,15 @@ import {
   X,
   Filter,
   Building2,
+  User,
   UserCheck,
+  HeartPulse,
+  Users,
+  Shield,
+  LogOut,
+  Lock,
 } from 'lucide-react';
-import { ModeProvider, PrestaProvider, usePresta, useMode } from './context';
+import { ModeProvider, PrestaProvider, UserAuthProvider, usePresta, useMode, useUserAuth } from './context';
 import { getGlobalTypesPrestataire, getStats } from '@/lib/api';
 import { getTnsStats } from '@/lib/tns-api';
 
@@ -23,22 +29,37 @@ import { getTnsStats } from '@/lib/tns-api';
 // Nav items per mode
 // ---------------------------------------------------------------------------
 
+// Permission keys for each page — admin has all by default
+export const ALL_PERMISSIONS = [
+  { key: 'actes', label: 'Actes Médicaux' },
+  { key: 'produits', label: 'Produits' },
+  { key: 'sejours', label: 'Séjours Hospitaliers' },
+  { key: 'prestataires', label: 'Prestataires' },
+  { key: 'prescripteurs', label: 'Prescripteurs' },
+  { key: 'pathologies', label: 'Pathologies' },
+  { key: 'patients', label: 'Patients' },
+  { key: 'outils', label: 'Outils / Simulateurs' },
+];
+
 const cnssNavItems = [
-  { href: '/', label: 'Accueil', icon: Home, exact: true },
-  { href: '/actes', label: 'Actes Médicaux', icon: Stethoscope },
-  { href: '/produits', label: 'Produits', icon: Pill },
-  { href: '/sejours', label: 'Séjours Hospitaliers', icon: BedDouble },
-  { href: '/prestataires', label: 'Prestataires', icon: Building2 },
-  { href: '/prescripteurs', label: 'Prescripteurs', icon: UserCheck },
-  { href: '/outils', label: 'Outils', icon: Wrench },
+  { href: '/', label: 'Accueil', icon: Home, exact: true, perm: null },
+  { href: '/actes', label: 'Actes Médicaux', icon: Stethoscope, perm: 'actes' },
+  { href: '/produits', label: 'Produits', icon: Pill, perm: 'produits' },
+  { href: '/sejours', label: 'Séjours Hospitaliers', icon: BedDouble, perm: 'sejours' },
+  { href: '/prestataires', label: 'Prestataires', icon: Building2, perm: 'prestataires' },
+  { href: '/prescripteurs', label: 'Prescripteurs', icon: UserCheck, perm: 'prescripteurs' },
+  { href: '/pathologies', label: 'Pathologies', icon: HeartPulse, perm: 'pathologies' },
+  { href: '/patients?regime=cnss', label: 'Patients', icon: Users, perm: 'patients' },
+  { href: '/outils', label: 'Outils', icon: Wrench, perm: 'outils' },
 ];
 
 const tnsNavItems = [
-  { href: '/tns', label: 'Accueil', icon: Home, exact: true },
-  { href: '/tns/actes', label: 'Actes Médicaux', icon: Stethoscope },
-  { href: '/tns/produits', label: 'Produits', icon: Pill },
-  { href: '/tns/hospitalisation', label: 'Hospitalisation', icon: BedDouble },
-  { href: '/tns/outils', label: 'Outils', icon: Wrench },
+  { href: '/tns', label: 'Accueil', icon: Home, exact: true, perm: null },
+  { href: '/tns/actes', label: 'Actes Médicaux', icon: Stethoscope, perm: 'actes' },
+  { href: '/tns/produits', label: 'Produits', icon: Pill, perm: 'produits' },
+  { href: '/tns/hospitalisation', label: 'Hospitalisation', icon: BedDouble, perm: 'sejours' },
+  { href: '/patients?regime=tns', label: 'Patients', icon: Users, perm: 'patients' },
+  { href: '/tns/outils', label: 'Outils', icon: Wrench, perm: 'outils' },
 ];
 
 // ---------------------------------------------------------------------------
@@ -249,11 +270,79 @@ function ModeToggle() {
 }
 
 // ---------------------------------------------------------------------------
+// User Menu (admin link + logout)
+// ---------------------------------------------------------------------------
+
+function UserMenu({ mobile, onAction }: { mobile?: boolean; onAction?: () => void }) {
+  const { user, isAuthenticated, logout } = useUserAuth();
+  const router = useRouter();
+
+  if (!isAuthenticated || !user) return null;
+
+  const isAdmin = user.roles.includes('admin');
+
+  const handleLogout = () => {
+    logout();
+    onAction?.();
+    router.push('/');
+  };
+
+  if (mobile) {
+    return (
+      <div className="space-y-1">
+        {isAdmin && (
+          <Link
+            href="/admin"
+            onClick={onAction}
+            className="flex items-center gap-3 px-3 py-3 rounded-lg text-sm font-medium text-blue-600 hover:bg-blue-50 transition-colors"
+          >
+            <Shield className="w-5 h-5" />
+            Administration
+          </Link>
+        )}
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="w-full flex items-center gap-3 px-3 py-3 rounded-lg text-sm font-medium text-red-600 hover:bg-red-50 transition-colors"
+        >
+          <LogOut className="w-5 h-5" />
+          Deconnexion ({user.username})
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex items-center gap-1 ml-2 pl-2 border-l border-gray-200">
+      {isAdmin && (
+        <Link
+          href="/admin"
+          className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium text-blue-600 hover:bg-blue-50 transition-colors"
+          title="Administration"
+        >
+          <Shield className="w-4 h-4" />
+          Admin
+        </Link>
+      )}
+      <button
+        type="button"
+        onClick={handleLogout}
+        className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium text-gray-500 hover:bg-gray-100 hover:text-red-600 transition-colors"
+        title={`Deconnexion (${user.username})`}
+      >
+        <LogOut className="w-4 h-4" />
+      </button>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Layout Inner
 // ---------------------------------------------------------------------------
 
 function LayoutInner({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const { mode, setMode } = useMode();
   const { globalPrestataire, setGlobalPrestataire } = usePresta();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -263,16 +352,17 @@ function LayoutInner({ children }: { children: ReactNode }) {
   const isAdmin = pathname.startsWith('/admin');
   const isTns = mode === 'tns';
 
-  // Auto-detect mode from URL
+  // Auto-detect mode from URL (path or ?regime= query param)
   useEffect(() => {
     if (isAdmin) return;
-    const shouldBeTns = pathname.startsWith('/tns');
+    const regimeParam = searchParams.get('regime');
+    const shouldBeTns = pathname.startsWith('/tns') || regimeParam === 'tns';
     if (shouldBeTns && mode !== 'tns') {
       setMode('tns');
     } else if (!shouldBeTns && mode !== 'cnss') {
       setMode('cnss');
     }
-  }, [pathname, mode, setMode, isAdmin]);
+  }, [pathname, searchParams, mode, setMode, isAdmin]);
 
   // Load prestataire types (CNSS only)
   useEffect(() => {
@@ -287,7 +377,9 @@ function LayoutInner({ children }: { children: ReactNode }) {
     return <>{children}</>;
   }
 
-  const navItems = isTns ? tnsNavItems : cnssNavItems;
+  const { hasPermission } = useUserAuth();
+  const allNavItems = isTns ? tnsNavItems : cnssNavItems;
+  const navItems = allNavItems.filter((item) => !item.perm || hasPermission(item.perm));
 
   // Active colors per mode
   const activeClasses = isTns ? 'bg-tns-50 text-tns-700' : 'bg-cnss-50 text-cnss-700';
@@ -337,6 +429,7 @@ function LayoutInner({ children }: { children: ReactNode }) {
                 </Link>
               );
             })}
+            <UserMenu />
           </nav>
 
           <div className="flex items-center gap-2 md:hidden">
@@ -438,6 +531,9 @@ function LayoutInner({ children }: { children: ReactNode }) {
                 );
               })}
             </nav>
+            <div className="p-2 border-t border-gray-100">
+              <UserMenu mobile onAction={() => setDrawerOpen(false)} />
+            </div>
           </div>
         </div>
       )}
@@ -453,8 +549,16 @@ function LayoutInner({ children }: { children: ReactNode }) {
         />
       )}
 
-      {/* Main Content */}
-      <main className="flex-1 pb-20 md:pb-0">{children}</main>
+      {/* Main Content — with permission check */}
+      <main className="flex-1 pb-20 md:pb-0">
+        {(() => {
+          const requiredPerm = getRequiredPermission(pathname);
+          if (requiredPerm && !hasPermission(requiredPerm)) {
+            return <AccessDenied />;
+          }
+          return children;
+        })()}
+      </main>
 
       {/* Footer — hidden on mobile (bottom nav takes its place) */}
       <div className="hidden md:block">
@@ -486,15 +590,228 @@ function LayoutInner({ children }: { children: ReactNode }) {
 }
 
 // ---------------------------------------------------------------------------
+// Auth Gate — requires login for all public pages
+// ---------------------------------------------------------------------------
+
+// Map routes to permission keys
+const ROUTE_PERMISSIONS: { prefix: string; perm: string }[] = [
+  { prefix: '/actes', perm: 'actes' },
+  { prefix: '/produits', perm: 'produits' },
+  { prefix: '/sejours', perm: 'sejours' },
+  { prefix: '/prestataires', perm: 'prestataires' },
+  { prefix: '/prescripteurs', perm: 'prescripteurs' },
+  { prefix: '/pathologies', perm: 'pathologies' },
+  { prefix: '/patients', perm: 'patients' },
+  { prefix: '/outils', perm: 'outils' },
+  { prefix: '/tns/actes', perm: 'actes' },
+  { prefix: '/tns/produits', perm: 'produits' },
+  { prefix: '/tns/hospitalisation', perm: 'sejours' },
+  { prefix: '/tns/outils', perm: 'outils' },
+];
+
+function getRequiredPermission(pathname: string): string | null {
+  for (const route of ROUTE_PERMISSIONS) {
+    if (pathname === route.prefix || pathname.startsWith(route.prefix + '/') || pathname.startsWith(route.prefix + '?')) {
+      return route.perm;
+    }
+  }
+  return null;
+}
+
+function AccessDenied() {
+  return (
+    <div className="min-h-[60vh] flex flex-col items-center justify-center text-center px-4">
+      <div className="w-16 h-16 rounded-full bg-red-50 flex items-center justify-center mb-4">
+        <Shield className="w-8 h-8 text-red-400" />
+      </div>
+      <h2 className="text-xl font-bold text-gray-900 mb-2">Acc&egrave;s non autoris&eacute;</h2>
+      <p className="text-sm text-gray-500 max-w-sm">
+        Vous n&apos;avez pas la permission d&apos;acc&eacute;der &agrave; cette page.
+        Contactez votre administrateur pour obtenir l&apos;acc&egrave;s.
+      </p>
+      <Link href="/" className="mt-6 px-4 py-2 bg-cnss-600 text-white text-sm font-medium rounded-lg hover:bg-cnss-700 transition-colors">
+        Retour &agrave; l&apos;accueil
+      </Link>
+    </div>
+  );
+}
+
+function AuthGate({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const { isAuthenticated, isLoading, hasPermission } = useUserAuth();
+
+  // Admin has its own auth system, skip gate
+  const isAdminRoute = pathname.startsWith('/admin');
+
+  if (isAdminRoute) {
+    return <>{children}</>;
+  }
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-gray-50">
+        <div className="text-gray-400 text-sm">Chargement...</div>
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <LoginInline />;
+  }
+
+  return <>{children}</>;
+}
+
+// ---------------------------------------------------------------------------
+// Inline Login (shown when not authenticated on any public page)
+// ---------------------------------------------------------------------------
+
+function LoginInline() {
+  const { login } = useUserAuth();
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      await login(username, password);
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+        'Identifiants incorrects';
+      setError(msg);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex bg-gray-100">
+      {/* Left — Login Form */}
+      <div className="flex-1 flex flex-col items-center justify-center px-6 py-12 bg-white">
+        {/* Logo */}
+        <div className="mb-10">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/assets/img/amu-logo.avif" alt="AMU" className="w-16 h-16 mx-auto rounded-full" />
+        </div>
+
+        {/* Welcome */}
+        <h1 className="text-2xl font-bold text-gray-900 mb-1">Connexion</h1>
+        <p className="text-sm text-gray-500 mb-8">Hub des donn&eacute;es de r&eacute;f&eacute;rence de l&apos;AMU</p>
+
+        {error && (
+          <div className="w-full max-w-sm mb-4 px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm">
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="w-full max-w-sm space-y-5">
+          <div>
+            <label htmlFor="login-user" className="block text-sm font-medium text-gray-700 mb-1.5">
+              Nom d&apos;utilisateur
+            </label>
+            <div className="relative">
+              <div className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">
+                <User className="w-4 h-4" />
+              </div>
+              <input
+                id="login-user"
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                required
+                autoFocus
+                className="w-full border border-gray-300 rounded-lg pl-10 pr-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-cnss-500 focus:border-cnss-500"
+                placeholder="utilisateur"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="login-pass" className="block text-sm font-medium text-gray-700 mb-1.5">
+              Mot de passe
+            </label>
+            <div className="relative">
+              <div className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">
+                <Lock className="w-4 h-4" />
+              </div>
+              <input
+                id="login-pass"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                className="w-full border border-gray-300 rounded-lg pl-10 pr-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-cnss-500 focus:border-cnss-500"
+                placeholder="••••••••"
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="w-full bg-cnss-600 hover:bg-cnss-700 text-white font-semibold py-3 rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {loading ? 'Connexion en cours...' : 'Se connecter'}
+          </button>
+
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={() => alert('Veuillez contacter votre administrateur pour r\u00e9initialiser votre mot de passe.')}
+              className="text-sm text-cnss-600 hover:text-cnss-700 font-medium hover:underline"
+            >
+              Mot de passe oubli&eacute; ?
+            </button>
+          </div>
+        </form>
+
+        <p className="text-xs text-gray-400 mt-10">&copy; 2026 LIKSOFT</p>
+      </div>
+
+      {/* Right — Branding panel */}
+      <div className="hidden lg:flex flex-1 flex-col items-center justify-center bg-gradient-to-br from-cnss-700 via-cnss-600 to-cnss-500 relative overflow-hidden">
+        {/* Decorative circles */}
+        <div className="absolute top-16 right-16 w-40 h-40 bg-white/5 rounded-full blur-2xl" />
+        <div className="absolute bottom-20 left-16 w-56 h-56 bg-white/5 rounded-full blur-2xl" />
+        <div className="absolute top-1/3 left-1/4 w-24 h-24 bg-white/10 rounded-full blur-xl" />
+
+        <div className="relative text-center px-12">
+          <h2 className="text-3xl font-bold text-white mb-1">SIAMU</h2>
+          <p className="text-sm text-white/70 mb-4">Syst&egrave;me d&apos;Information AMU</p>
+          <div className="w-12 h-0.5 bg-white/30 mx-auto mb-5" />
+          <p className="text-lg text-white/90 font-medium mb-2">R&eacute;f&eacute;rentiels AMU</p>
+          <p className="text-sm text-white/60 mb-6">R&eacute;publique Togolaise</p>
+          <p className="text-xs text-white/40 max-w-xs mx-auto leading-relaxed">
+            Assurance Maladie Universelle — R&eacute;f&eacute;rentiel des actes m&eacute;dicaux,
+            produits pharmaceutiques, tarifs et prestataires conventionn&eacute;s.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Root export
 // ---------------------------------------------------------------------------
 
 export default function ClientLayout({ children }: { children: ReactNode }) {
   return (
-    <ModeProvider>
-      <PrestaProvider>
-        <LayoutInner>{children}</LayoutInner>
-      </PrestaProvider>
-    </ModeProvider>
+    <Suspense fallback={<div className="min-h-screen flex items-center justify-center"><div className="text-gray-400 text-sm">Chargement...</div></div>}>
+      <UserAuthProvider>
+        <AuthGate>
+          <ModeProvider>
+            <PrestaProvider>
+              <LayoutInner>{children}</LayoutInner>
+            </PrestaProvider>
+          </ModeProvider>
+        </AuthGate>
+      </UserAuthProvider>
+    </Suspense>
   );
 }

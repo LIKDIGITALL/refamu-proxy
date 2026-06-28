@@ -28,15 +28,15 @@ import {
 interface Prescripteur {
   id: number;
   code: string;
-  nom: string;
-  prenom: string | null;
-  specialite: string | null;
-  corps: string | null;
-  telephone: string | null;
-  telephone2: string | null;
+  last_name: string;
+  first_name: string | null;
+  speciality: string | null;
+  category: string | null;
+  phone: string | null;
+  phone_2: string | null;
   email: string | null;
-  adresse: string | null;
-  statut: number | null;
+  address: string | null;
+  status: number | null;
 }
 
 interface PaginatedResponse {
@@ -241,7 +241,7 @@ function PrescripteurDetailModal({
             </div>
             <div>
               <h3 className="font-bold text-gray-900">
-                Dr. {p.nom} {p.prenom || ''}
+                Dr. {p.last_name} {p.first_name || ''}
               </h3>
               <p className="text-xs text-gray-500 font-mono">{p.code}</p>
             </div>
@@ -261,16 +261,16 @@ function PrescripteurDetailModal({
           <div className="grid grid-cols-2 gap-4">
             <div>
               <p className="text-xs text-gray-500 mb-1">Spécialité</p>
-              <p className="text-sm font-medium text-gray-900">{p.specialite || '—'}</p>
+              <p className="text-sm font-medium text-gray-900">{p.speciality || '—'}</p>
             </div>
             <div>
               <p className="text-xs text-gray-500 mb-1">Corps</p>
-              <p className="text-sm font-medium text-gray-900">{p.corps || '—'}</p>
+              <p className="text-sm font-medium text-gray-900">{p.category || '—'}</p>
             </div>
             <div>
               <p className="text-xs text-gray-500 mb-1">Statut</p>
-              <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${getStatutBadge(p.statut)}`}>
-                {getStatutLabel(p.statut)}
+              <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${getStatutBadge(p.status)}`}>
+                {getStatutLabel(p.status)}
               </span>
             </div>
           </div>
@@ -278,16 +278,16 @@ function PrescripteurDetailModal({
           <div className="h-px bg-gray-200" />
 
           <div className="space-y-3">
-            {p.telephone && (
+            {p.phone && (
               <div className="flex items-center gap-3">
                 <Phone className="w-4 h-4 text-gray-400 shrink-0" />
-                <span className="text-sm text-gray-700">{p.telephone}</span>
+                <span className="text-sm text-gray-700">{p.phone}</span>
               </div>
             )}
-            {p.telephone2 && (
+            {p.phone_2 && (
               <div className="flex items-center gap-3">
                 <Phone className="w-4 h-4 text-gray-400 shrink-0" />
-                <span className="text-sm text-gray-700">{p.telephone2}</span>
+                <span className="text-sm text-gray-700">{p.phone_2}</span>
               </div>
             )}
             {p.email && (
@@ -296,10 +296,10 @@ function PrescripteurDetailModal({
                 <span className="text-sm text-gray-700">{p.email}</span>
               </div>
             )}
-            {p.adresse && (
+            {p.address && (
               <div className="flex items-center gap-3">
                 <MapPin className="w-4 h-4 text-gray-400 shrink-0" />
-                <span className="text-sm text-gray-700">{p.adresse}</span>
+                <span className="text-sm text-gray-700">{p.address}</span>
               </div>
             )}
           </div>
@@ -514,23 +514,23 @@ export default function PrescripteursPage() {
                         </td>
                         <td className="px-4 py-3">
                           <p className="font-medium text-gray-900">
-                            {p.nom} {p.prenom || ''}
+                            {p.last_name} {p.first_name || ''}
                           </p>
                         </td>
                         <td className="px-4 py-3 text-gray-600 hidden sm:table-cell">
-                          {p.specialite || '—'}
+                          {p.speciality || '—'}
                         </td>
                         <td className="px-4 py-3 text-gray-600 hidden md:table-cell">
-                          {p.corps || '—'}
+                          {p.category || '—'}
                         </td>
                         <td className="px-4 py-3 text-gray-600 hidden lg:table-cell">
-                          {p.telephone || '—'}
+                          {p.phone || '—'}
                         </td>
                         <td className="px-4 py-3 text-center">
                           <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${getStatutBadge(p.statut)}`}
+                            className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${getStatutBadge(p.status)}`}
                           >
-                            {getStatutLabel(p.statut)}
+                            {getStatutLabel(p.status)}
                           </span>
                         </td>
                       </tr>

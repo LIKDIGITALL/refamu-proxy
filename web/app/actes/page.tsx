@@ -358,8 +358,8 @@ function ActesPageContent() {
                   </thead>
                   <tbody className="divide-y divide-gray-200">
                     {data.items.map((acte) => {
-                      const s = getStatutDisplay(acte.statut);
-                      const activeTarifs = acte.tarifs?.filter((t) => t.active) || [];
+                      const s = getStatutDisplay(acte.status);
+                      const activeTarifs = acte.prices?.filter((t) => t.active) || [];
                       return (
                         <tr
                           key={acte.code}
@@ -370,10 +370,10 @@ function ActesPageContent() {
                             {acte.code}
                           </td>
                           <td className="px-4 py-3 text-sm text-gray-900 max-w-md">
-                            <div className="line-clamp-2">{acte.libelle || '—'}</div>
+                            <div className="line-clamp-2">{acte.label || '—'}</div>
                           </td>
                           <td className="px-4 py-3 text-sm text-gray-500 hidden md:table-cell max-w-[200px] truncate">
-                            {acte.chapitre || '—'}
+                            {acte.category || '—'}
                           </td>
                           <td className="px-4 py-3 hidden lg:table-cell">
                             <div className="flex flex-wrap gap-1">
@@ -382,7 +382,7 @@ function ActesPageContent() {
                                   key={t.id}
                                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${tarifColors[i % tarifColors.length]}`}
                                 >
-                                  {t.type_prestataire ? `${t.type_prestataire}: ${formatAmount(t.base_remboursement)}` : formatAmount(t.base_remboursement)}
+                                  {t.level_reference ? `${t.level_reference}: ${formatAmount(t.base_price)}` : formatAmount(t.base_price)}
                                 </span>
                               )) : <span className="text-xs text-gray-400">Aucun tarif</span>}
                             </div>

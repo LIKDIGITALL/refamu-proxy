@@ -72,6 +72,7 @@ class Config:
     RATE_LIMIT_MAX_REQUESTS = int(os.getenv("RATE_LIMIT_MAX_REQUESTS", 60))
     RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", 60))
     REQUEST_TIMEOUT = int(os.getenv("REQUEST_TIMEOUT", 15))
+    PRESTAPLUS_VERIFY_SSL = os.getenv("PRESTAPLUS_VERIFY_SSL", "true").lower() == "true"
     LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
     CORS_ORIGINS = os.getenv("CORS_ORIGINS", "*").split(",")
 
@@ -90,3 +91,7 @@ class Config:
     # Consumer
     CONSUMER_INTERVAL_SECONDS = int(os.getenv("CONSUMER_INTERVAL_SECONDS", 300))
     CONSUMER_BATCH_SIZE = int(os.getenv("CONSUMER_BATCH_SIZE", 10))
+    ICD_SYNC_INTERVAL_HOURS = int(os.getenv("ICD_SYNC_INTERVAL_HOURS", 24))  # How often to sync ICD data
+    PRESTAPLUS_RAMO_SYNC_ENABLED = os.getenv("PRESTAPLUS_RAMO_SYNC_ENABLED", "true").lower() == "true"
+    PRESTAPLUS_RAMO_SYNC_INTERVAL_HOURS = int(os.getenv("PRESTAPLUS_RAMO_SYNC_INTERVAL_HOURS", 24))
+    PRESTAPLUS_RAMO_SYNC_ON_START = os.getenv("PRESTAPLUS_RAMO_SYNC_ON_START", "true").lower() == "true"

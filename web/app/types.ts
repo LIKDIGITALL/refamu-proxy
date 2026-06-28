@@ -2,26 +2,26 @@ export interface Tarif {
   id: number;
   entity_type: string;
   entity_code: string;
-  type_prestataire: string | null;
-  base_remboursement: number | null;
-  taux_remboursement: string | null;
-  part_inam: number | null;
-  part_assure: number | null;
-  date_debut: string | null;
-  date_fin: string | null;
+  level_reference: string | null;
+  base_price: number | null;
+  rate: string | null;
+  inam_share: number | null;
+  insured_share: number | null;
+  start_date: string | null;
+  end_date: string | null;
   active: boolean;
 }
 
 export interface Acte {
   id: number;
   code: string;
-  libelle: string | null;
-  statut: string | null;
-  article: string | null;
-  chapitre: string | null;
-  titre: string | null;
+  label: string | null;
+  status: string | null;
+  group_code: string | null;
+  category: string | null;
+  group: string | null;
   extra_info: Record<string, string> | null;
-  tarifs: Tarif[];
+  prices: Tarif[];
   first_seen_at: string | null;
   last_seen_at: string | null;
 }
@@ -29,40 +29,53 @@ export interface Acte {
 export interface Produit {
   id: number;
   code: string;
-  nom_commercial: string | null;
+  label: string | null;
   dci: string | null;
-  forme: string | null;
-  type_medicament: string | null;
+  form: string | null;
+  drug_type: string | null;
   dosage: string | null;
-  groupe_therapeutique: string | null;
-  type_emballage: string | null;
-  quantite: string | null;
-  statut: string | null;
+  therapeutic_group: string | null;
+  packaging: string | null;
+  quantity: string | null;
+  status: string | null;
   extra_info: Record<string, string> | null;
-  tarifs: Tarif[];
+  prices: Tarif[];
   first_seen_at: string | null;
   last_seen_at: string | null;
 }
 
 export interface SejourHospitalier {
   id: number;
-  type_prestataire: string;
-  salle_hospitalisation: string;
-  libelle_duree_sejour: string;
-  jour_debut: number;
-  jour_fin: number | null;
-  base_remboursement: number;
-  taux_prise_en_charge: number;
+  level_reference: string;
+  room_type: string;
+  duration_name: string;
+  duration_min: number;
+  duration_max: number | null;
+  base_price: number;
+  rate: number;
 }
 
 export interface Prestataire {
   id: number;
   code: string;
-  nom: string;
-  type_prestataire: string | null;
-  region: string | null;
-  statut: string | null;
-  telephone: string | null;
+  reference: string | null;
+  name: string;
+  type: string | null;
+  sector: string | null;
+  level: string | null;
+  medical_region: string | null;
+  medical_district: string | null;
+  status: string | null;
+  active: boolean;
+  can_do_polyvalent_rea: boolean;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  insurance_number: string | null;
+  bank_name: string | null;
+  account_number: string | null;
+  agency_code: string | null;
+  agency_name: string | null;
   extra_info: Record<string, string> | null;
   first_seen_at: string | null;
   last_seen_at: string | null;

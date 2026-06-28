@@ -31,9 +31,9 @@ export default function ProduitDetailModal({ code, produit: initialProduit, onCl
     return () => window.removeEventListener('keydown', handler);
   }, [onClose]);
 
-  const statut = produit ? getStatutDisplay(produit.statut) : null;
-  const typeColor = produit?.type_medicament ? typeColors[produit.type_medicament] || 'bg-gray-100 text-gray-800' : '';
-  const activeTarifs = produit?.tarifs?.filter((t) => t.active) || [];
+  const statut = produit ? getStatutDisplay(produit.status) : null;
+  const typeColor = produit?.drug_type ? typeColors[produit.drug_type] || 'bg-gray-100 text-gray-800' : '';
+  const activeTarifs = produit?.prices?.filter((t) => t.active) || [];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -43,11 +43,11 @@ export default function ProduitDetailModal({ code, produit: initialProduit, onCl
         <div className="flex items-start justify-between p-5 border-b border-gray-200 shrink-0">
           <div>
             <p className="text-xs font-medium text-blue-600 mb-1">Produit Pharmaceutique</p>
-            <h2 className="text-lg font-bold text-gray-900">{produit?.nom_commercial || code}</h2>
+            <h2 className="text-lg font-bold text-gray-900">{produit?.label || code}</h2>
             <div className="flex items-center gap-2 mt-1">
               <span className="text-xs text-gray-500">{code}</span>
-              {produit?.type_medicament && (
-                <span className={`px-2 py-0.5 rounded text-xs font-medium ${typeColor}`}>{produit.type_medicament}</span>
+              {produit?.drug_type && (
+                <span className={`px-2 py-0.5 rounded text-xs font-medium ${typeColor}`}>{produit.drug_type}</span>
               )}
             </div>
           </div>
@@ -72,10 +72,10 @@ export default function ProduitDetailModal({ code, produit: initialProduit, onCl
                     <p className="text-sm font-medium text-gray-900">{produit.dci}</p>
                   </div>
                 )}
-                {produit.forme && (
+                {produit.form && (
                   <div>
                     <p className="text-xs text-gray-400 mb-1">Forme</p>
-                    <p className="text-sm text-gray-700">{produit.forme}</p>
+                    <p className="text-sm text-gray-700">{produit.form}</p>
                   </div>
                 )}
                 {produit.dosage && (
@@ -84,22 +84,22 @@ export default function ProduitDetailModal({ code, produit: initialProduit, onCl
                     <p className="text-sm text-gray-700">{produit.dosage}</p>
                   </div>
                 )}
-                {produit.groupe_therapeutique && (
+                {produit.therapeutic_group && (
                   <div>
                     <p className="text-xs text-gray-400 mb-1">Groupe Thérapeutique</p>
-                    <p className="text-sm text-gray-700">{produit.groupe_therapeutique}</p>
+                    <p className="text-sm text-gray-700">{produit.therapeutic_group}</p>
                   </div>
                 )}
-                {produit.type_emballage && (
+                {produit.packaging && (
                   <div>
                     <p className="text-xs text-gray-400 mb-1">Emballage</p>
-                    <p className="text-sm text-gray-700">{produit.type_emballage}</p>
+                    <p className="text-sm text-gray-700">{produit.packaging}</p>
                   </div>
                 )}
-                {produit.quantite && (
+                {produit.quantity && (
                   <div>
                     <p className="text-xs text-gray-400 mb-1">Quantité</p>
-                    <p className="text-sm text-gray-700">{produit.quantite}</p>
+                    <p className="text-sm text-gray-700">{produit.quantity}</p>
                   </div>
                 )}
                 <div>
@@ -127,10 +127,10 @@ export default function ProduitDetailModal({ code, produit: initialProduit, onCl
                       <tbody className="divide-y divide-gray-100">
                         {activeTarifs.map((t) => (
                           <tr key={t.id}>
-                            <td className="px-3 py-2 text-right font-medium">{formatAmount(t.base_remboursement)}</td>
-                            <td className="px-3 py-2 text-center">{t.taux_remboursement || '—'}</td>
-                            <td className="px-3 py-2 text-right text-cnss-600">{formatAmount(t.part_inam)}</td>
-                            <td className="px-3 py-2 text-right text-orange-600">{formatAmount(t.part_assure)}</td>
+                            <td className="px-3 py-2 text-right font-medium">{formatAmount(t.base_price)}</td>
+                            <td className="px-3 py-2 text-center">{t.rate || '—'}</td>
+                            <td className="px-3 py-2 text-right text-cnss-600">{formatAmount(t.inam_share)}</td>
+                            <td className="px-3 py-2 text-right text-orange-600">{formatAmount(t.insured_share)}</td>
                           </tr>
                         ))}
                       </tbody>

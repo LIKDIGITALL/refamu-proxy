@@ -1,0 +1,211 @@
+# =============================================================================
+# RefAMU — Production Deployment (pre-built images)
+# =============================================================================
+# Usage:
+#   1. Copy .env.deploy.example → .env
+#   2. Edit .env with your production values
+#   3. docker compose -f docker-compose.deploy.yml up -d
+#
+# Images are published to Docker Hub under liksoft/refamu-*
+# =============================================================================
+
+services:
+  # ---------- PostgreSQL ----------
+  refamu-postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-prestaplus}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-refamu}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      default:
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-prestaplus}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ---------- Flask API ----------
+  refamu-api:
+    image: liksoft/refamu-api:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/amd64}
+    restart: unless-stopped
+    ports:
+      - "${API_PORT:-5001}:5001"
+    depends_on:
+      refamu-postgres:
+        condition: service_healthy
+    environment:
+      - PRESTAPLUS_BASE_URL=${PRESTAPLUS_BASE_URL}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-prestaplus}:${POSTGRES_PASSWORD}@refamu-postgres:5432/${POSTGRES_DB:-refamu}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY}
+      - JWT_ACCESS_TOKEN_EXPIRES=${JWT_ACCESS_TOKEN_EXPIRES:-3600}
+      - JWT_REFRESH_TOKEN_EXPIRES=${JWT_REFRESH_TOKEN_EXPIRES:-2592000}
+      - CACHE_ENABLED=${CACHE_ENABLED:-true}
+      - CACHE_TTL_SECONDS=${CACHE_TTL_SECONDS:-300}
+      - RATE_LIMIT_MAX_REQUESTS=${RATE_LIMIT_MAX_REQUESTS:-60}
+      - RATE_LIMIT_WINDOW_SECONDS=${RATE_LIMIT_WINDOW_SECONDS:-60}
+      - REQUEST_TIMEOUT=${REQUEST_TIMEOUT:-15}
+      - CORS_ORIGINS=${CORS_ORIGINS:-*}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - FLASK_APP=app.py
+      - API_ADMIN_USER=${API_ADMIN_USER:-admin}
+      - API_ADMIN_PASSWORD=${API_ADMIN_PASSWORD}
+      - PUBLISHER_URL=http://refamu-rmq-publisher:8080
+      - MASTER_PASSWORD=${MASTER_PASSWORD}
+    volumes:
+      - backups:/app/backups
+    networks:
+      default:
+        aliases:
+          - refamu-proxy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5001/api/v1/health')\""]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 15s
+
+  # ---------- Consumer (PrestaPlus crawler) ----------
+  refamu-crawler:
+    image: liksoft/refamu-api:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/amd64}
+    restart: unless-stopped
+    depends_on:
+      refamu-postgres:
+        condition: service_healthy
+      refamu-api:
+        condition: service_started
+    entrypoint: ["python", "consumer.py"]
+    command: []
+    environment:
+      - PRESTAPLUS_BASE_URL=${PRESTAPLUS_BASE_URL}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-prestaplus}:${POSTGRES_PASSWORD}@refamu-postgres:5432/${POSTGRES_DB:-refamu}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY}
+      - CONSUMER_INTERVAL_SECONDS=${CONSUMER_INTERVAL_SECONDS:-300}
+      - CONSUMER_BATCH_SIZE=${CONSUMER_BATCH_SIZE:-10}
+      - REQUEST_TIMEOUT=${REQUEST_TIMEOUT:-5}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - FLASK_APP=app.py
+    networks:
+      default:
+
+  # ---------- Next.js Web UI ----------
+  refamu-web:
+    image: liksoft/refamu-web:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/amd64}
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-3200}:3000"
+    depends_on:
+      refamu-api:
+        condition: service_healthy
+    environment:
+      - NEXT_PUBLIC_API_URL=http://refamu-proxy:5001
+      - MQ_CONSUMER_URL=http://refamu-rmq-consumer:8081
+      - NEXT_PUBLIC_API_USER=${API_ADMIN_USER:-admin}
+      - NEXT_PUBLIC_API_PASSWORD=${API_ADMIN_PASSWORD}
+    networks:
+      default:
+
+  # ---------- RabbitMQ Publisher (notification dispatch) ----------
+  
+  refamu-rmq-publisher:
+    image: liksoft/refamu-publisher:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/amd64}
+    restart: unless-stopped
+    depends_on:
+      refamu-postgres:
+        condition: service_healthy
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-prestaplus}:${POSTGRES_PASSWORD}@refamu-postgres:5432/${POSTGRES_DB:-refamu}
+      - RABBITMQ_HOST=${RABBITMQ_HOST}
+      - RABBITMQ_PORT=${RABBITMQ_PORT:-5672}
+      - RABBITMQ_USER=${RABBITMQ_USER}
+      - RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD}
+      - RABBITMQ_VHOST=${RABBITMQ_VHOST:-refamu}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - FLASK_APP=app.py
+    networks:
+      default:
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8080/health')\""]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+
+  # ---------- RabbitMQ Consumer (request/reply) ----------
+  refamu-rmq-consumer:
+    image: liksoft/refamu-consumer:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/amd64}
+    restart: unless-stopped
+    depends_on:
+      refamu-postgres:
+        condition: service_healthy
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-prestaplus}:${POSTGRES_PASSWORD}@refamu-postgres:5432/${POSTGRES_DB:-refamu}
+      - RABBITMQ_HOST=${RABBITMQ_HOST}
+      - RABBITMQ_PORT=${RABBITMQ_PORT:-5672}
+      - RABBITMQ_USER=${RABBITMQ_USER}
+      - RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD}
+      - RABBITMQ_VHOST=${RABBITMQ_VHOST:-refamu}
+      - CONSUMER_EXCHANGE=${CONSUMER_EXCHANGE:-refamu.request}
+      - CONSUMER_FAST_QUEUE=${CONSUMER_FAST_QUEUE:-refamu.fast_q}
+      - CONSUMER_NORMAL_QUEUE=${CONSUMER_NORMAL_QUEUE:-refamu.normal_q}
+      - CONSUMER_BULK_QUEUE=${CONSUMER_BULK_QUEUE:-refamu.bulk_q}
+      - CONSUMER_FAST_PREFETCH=${CONSUMER_FAST_PREFETCH:-20}
+      - CONSUMER_NORMAL_PREFETCH=${CONSUMER_NORMAL_PREFETCH:-10}
+      - CONSUMER_BULK_PREFETCH=${CONSUMER_BULK_PREFETCH:-2}
+      - CONSUMER_HEALTH_PORT=8081
+      - DB_THREAD_POOL_SIZE=${DB_THREAD_POOL_SIZE:-4}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - FLASK_APP=app.py
+    networks:
+      default:
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8081/health')\""]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+
+  # ---------- Patient Ingest Consumer (CARDAMU → RefAMU) ----------
+  refamu-patient-consumer:
+    image: liksoft/refamu-patient-consumer:${REFAMU_VERSION:-latest}
+    platform: ${TARGET_PLATFORM:-linux/amd64}
+    restart: unless-stopped
+    depends_on:
+      refamu-postgres:
+        condition: service_healthy
+    environment:
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-prestaplus}:${POSTGRES_PASSWORD}@refamu-postgres:5432/${POSTGRES_DB:-refamu}
+      - RABBITMQ_HOST=${RABBITMQ_HOST}
+      - RABBITMQ_PORT=${RABBITMQ_PORT:-5672}
+      - RABBITMQ_USER=${RABBITMQ_USER}
+      - RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD}
+      - RABBITMQ_VHOST=${RABBITMQ_VHOST:-refamu}
+      - PATIENT_INGEST_EXCHANGE=${PATIENT_INGEST_EXCHANGE:-refamu.patient.ingest}
+      - PATIENT_INGEST_QUEUE=${PATIENT_INGEST_QUEUE:-refamu.patient.ingest_q}
+      - PATIENT_BULK_INGEST_QUEUE=${PATIENT_BULK_INGEST_QUEUE:-refamu.patient.bulk_ingest_q}
+      - PATIENT_INGEST_HEALTH_PORT=8082
+      - DB_THREAD_POOL_SIZE=${DB_THREAD_POOL_SIZE:-4}
+      - BRIDGE_EXCHANGE=${BRIDGE_EXCHANGE:-siamu.bridge}
+      - BRIDGE_ENABLED=${BRIDGE_ENABLED:-true}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - FLASK_APP=app.py
+    networks:
+      default:
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8082/health')\""]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  pgdata:
+  backups:

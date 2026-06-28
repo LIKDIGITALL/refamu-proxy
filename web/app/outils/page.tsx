@@ -66,8 +66,8 @@ interface SejourResult {
 
 interface SearchResult {
   code: string;
-  libelle: string | null;
-  chapitre: string | null;
+  label: string | null;
+  category: string | null;
 }
 
 function SimulateurActes() {
@@ -122,8 +122,8 @@ function SimulateurActes() {
         if (data.actes) {
           setSearchResults(data.actes.map((a: SearchResult) => ({
             code: a.code,
-            libelle: a.libelle,
-            chapitre: a.chapitre,
+            label: a.label,
+            category: a.category,
           })));
           setShowSuggestions(true);
         }
@@ -138,7 +138,7 @@ function SimulateurActes() {
 
   // Helper: get tarif for a given prestataire type
   const getTarifForType = (acte: Acte, type: string): Tarif | null => {
-    return acte.tarifs?.find((t) => t.type_prestataire === type && t.active) || null;
+    return acte.prices?.find((t) => t.level_reference === type && t.active) || null;
   };
 
   // Select acte
@@ -150,9 +150,9 @@ function SimulateurActes() {
       const data = await getActe(code) as unknown as Acte;
       if (data && data.code) {
         setSelectedActe(data);
-        setSearchQuery(data.libelle || data.code);
-        const activeTarifs = data.tarifs?.filter((t) => t.active) || [];
-        const types = activeTarifs.map((t) => t.type_prestataire).filter(Boolean);
+        setSearchQuery(data.label || data.code);
+        const activeTarifs = data.prices?.filter((t) => t.active) || [];
+        const types = activeTarifs.map((t) => t.level_reference).filter(Boolean);
         let selectedType = '';
         if (globalPrestataire && types.includes(globalPrestataire)) {
           selectedType = globalPrestataire;
@@ -162,7 +162,7 @@ function SimulateurActes() {
         setTypePrestataire(selectedType);
         if (selectedType) {
           const tarif = getTarifForType(data, selectedType);
-          setPrixPrestataire(tarif?.base_remboursement != null ? String(tarif.base_remboursement) : '');
+          setPrixPrestataire(tarif?.base_price != null ? String(tarif.base_price) : '');
         }
       }
     } catch (err) {
@@ -188,8 +188,8 @@ function SimulateurActes() {
       return;
     }
 
-    const pbr = tarif.base_remboursement || 0;
-    const tauxStr = tarif.taux_remboursement || '80%';
+    const pbr = tarif.base_price || 0;
+    const tauxStr = tarif.rate || '80%';
     const taux = parseFloat(tauxStr.replace('%', '')) / 100;
     const prix = prixPrestataire ? parseFloat(prixPrestataire) : pbr;
     if (isNaN(prix) || prix <= 0) return;
@@ -214,8 +214,8 @@ function SimulateurActes() {
     return () => clearTimeout(timeout);
   }, [selectedActe, typePrestataire, prixPrestataire, calculate]);
 
-  const activeTarifs = selectedActe?.tarifs?.filter((t) => t.active) || [];
-  const availableTypes = activeTarifs.map((t) => t.type_prestataire).filter(Boolean) as string[];
+  const activeTarifs = selectedActe?.prices?.filter((t) => t.active) || [];
+  const availableTypes = activeTarifs.map((t) => t.level_reference).filter(Boolean) as string[];
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -259,11 +259,11 @@ function SimulateurActes() {
                   <div className="flex items-center justify-between">
                     <div>
                       <span className="font-mono text-xs text-cnss-600 mr-2">{a.code}</span>
-                      <span className="text-sm text-gray-900">{a.libelle}</span>
+                      <span className="text-sm text-gray-900">{a.label}</span>
                     </div>
-                    {a.chapitre && (
+                    {a.category && (
                       <span className="text-xs px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 truncate max-w-[120px]">
-                        {a.chapitre}
+                        {a.category}
                       </span>
                     )}
                   </div>
@@ -280,7 +280,7 @@ function SimulateurActes() {
               <div>
                 <div className="flex items-center gap-2 mb-1">
                   <Stethoscope className="w-4 h-4 text-cnss-600" />
-                  <span className="font-semibold text-gray-900">{selectedActe.libelle}</span>
+                  <span className="font-semibold text-gray-900">{selectedActe.label}</span>
                 </div>
                 <span className="text-sm text-gray-500">Code: {selectedActe.code}</span>
               </div>
@@ -308,7 +308,7 @@ function SimulateurActes() {
                   setResult(null);
                   if (newType && selectedActe) {
                     const tarif = getTarifForType(selectedActe, newType);
-                    setPrixPrestataire(tarif?.base_remboursement != null ? String(tarif.base_remboursement) : '');
+                    setPrixPrestataire(tarif?.base_price != null ? String(tarif.base_price) : '');
                   } else {
                     setPrixPrestataire('');
                   }
@@ -339,9 +339,9 @@ function SimulateurActes() {
               />
               {typePrestataire && selectedActe && (() => {
                 const tarif = getTarifForType(selectedActe, typePrestataire);
-                return tarif?.base_remboursement != null ? (
+                return tarif?.base_price != null ? (
                   <p className="text-xs text-cnss-600 mt-1">
-                    Base de remboursement (PBR) : {formatAmount(tarif.base_remboursement)}
+                    Base de remboursement (PBR) : {formatAmount(tarif.base_price)}
                   </p>
                 ) : null;
               })()}
@@ -395,7 +395,7 @@ function SimulateurActes() {
             <div className="bg-gray-50 rounded-lg p-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="font-semibold text-gray-900">{selectedActe?.libelle}</p>
+                  <p className="font-semibold text-gray-900">{selectedActe?.label}</p>
                   <p className="text-xs text-gray-500 mt-0.5">{selectedActe?.code}</p>
                 </div>
                 <span className="px-2.5 py-1 text-xs font-medium rounded-full bg-cnss-500 text-white">

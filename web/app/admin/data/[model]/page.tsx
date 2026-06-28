@@ -16,7 +16,6 @@ import {
 import { getModelConfig } from '@/lib/admin-model-registry';
 import { adminList, adminDelete, adminPublish, adminReject, adminFetchOptions } from '@/lib/admin-api';
 import { useAdminAuth } from '../../context';
-import AdminFormModal from '../../components/AdminFormModal';
 import AdminConfirmDialog from '../../components/AdminConfirmDialog';
 
 // ---------------------------------------------------------------------------
@@ -68,9 +67,6 @@ export default function AdminDataModelPage() {
       ? searchParams.get('filter_value') || ''
       : ''
   );
-
-  // Modal state (create only)
-  const [formOpen, setFormOpen] = useState(false);
 
   // Confirm dialog state
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -159,10 +155,6 @@ export default function AdminDataModelPage() {
     }
   };
 
-  const openCreate = () => {
-    setFormOpen(true);
-  };
-
   const hasCategories = config.categoryField && categories.length > 0;
 
   return (
@@ -175,7 +167,7 @@ export default function AdminDataModelPage() {
         </div>
         <button
           type="button"
-          onClick={openCreate}
+          onClick={() => router.push(`/admin/data/${modelSlug}/new`)}
           className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-semibold hover:bg-blue-700 transition-colors"
         >
           <Plus className="w-4 h-4" />
@@ -229,7 +221,7 @@ export default function AdminDataModelPage() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-gray-200 bg-gray-50">
-                <th className="text-left px-4 py-3 font-medium text-gray-600 w-12">ID</th>
+                {!config.hideId && <th className="text-left px-4 py-3 font-medium text-gray-600 w-12">ID</th>}
                 {config.columns.map((col) => (
                   <th key={col.key} className="text-left px-4 py-3 font-medium text-gray-600">
                     {col.label}
@@ -241,13 +233,13 @@ export default function AdminDataModelPage() {
             <tbody>
               {loading ? (
                 <tr>
-                  <td colSpan={config.columns.length + 2} className="text-center py-8 text-gray-400">
+                  <td colSpan={config.columns.length + (config.hideId ? 1 : 2)} className="text-center py-8 text-gray-400">
                     Chargement...
                   </td>
                 </tr>
               ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={config.columns.length + 2} className="text-center py-8">
+                  <td colSpan={config.columns.length + (config.hideId ? 1 : 2)} className="text-center py-8">
                     <FolderOpen className="w-10 h-10 text-gray-300 mx-auto mb-2" />
                     <p className="text-gray-400">Aucun enregistrement trouvé</p>
                   </td>
@@ -259,7 +251,7 @@ export default function AdminDataModelPage() {
                     onClick={() => router.push(`/admin/data/${modelSlug}/${item.id}`)}
                     className="border-b border-gray-100 hover:bg-gray-50 transition-colors cursor-pointer"
                   >
-                    <td className="px-4 py-3 text-gray-500">{item.id as number}</td>
+                    {!config.hideId && <td className="px-4 py-3 text-gray-500">{item.id as number}</td>}
                     {config.columns.map((col) => (
                       <td key={col.key} className="px-4 py-3 text-gray-900">
                         {col.key === 'publish_status' ? (
@@ -270,6 +262,18 @@ export default function AdminDataModelPage() {
                           ) : (
                             <span className="text-gray-400">Non</span>
                           )
+                        ) : col.type === 'currency' ? (
+                          <span className="text-right block font-medium tabular-nums">
+                            {item[col.key] != null
+                              ? `${Number(item[col.key]).toLocaleString('fr-FR')} F`
+                              : '-'}
+                          </span>
+                        ) : col.type === 'percent' ? (
+                          <span className="text-right block tabular-nums">
+                            {item[col.key] != null
+                              ? `${Number(item[col.key])}%`
+                              : '-'}
+                          </span>
                         ) : col.type === 'number' ? (
                           <span>
                             {item[col.key] != null
@@ -318,7 +322,7 @@ export default function AdminDataModelPage() {
                             </button>
                           )}
 
-                        {hasRole('admin', 'manager') && (
+                        {hasRole('admin', 'manager') && config.canDelete !== false && (
                           <button
                             type="button"
                             title="Supprimer"
@@ -366,16 +370,6 @@ export default function AdminDataModelPage() {
           </div>
         )}
       </div>
-
-      {/* Form Modal (create only) */}
-      <AdminFormModal
-        open={formOpen}
-        onClose={() => setFormOpen(false)}
-        onSaved={fetchData}
-        modelSlug={modelSlug}
-        modelLabel={config.label}
-        fields={config.formFields}
-      />
 
       {/* Confirm Dialog */}
       <AdminConfirmDialog

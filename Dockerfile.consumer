@@ -1,0 +1,46 @@
+FROM python:3.11-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1
+
+WORKDIR /app
+
+# System deps (libpq for psycopg2)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# Python deps — consumer needs both rabbitmq and flask deps
+COPY requirements.txt ./app_requirements.txt
+COPY rabbitmq_service/requirements.txt ./rmq_requirements.txt
+RUN pip install --no-cache-dir -r app_requirements.txt -r rmq_requirements.txt
+
+# Copy main app code (needed for Flask context + models + _to_dict helpers)
+COPY app.py config.py extensions.py models.py db_api.py auth.py decorators.py admin_api.py api_docs.py bridge_publisher.py import_sejours.py import_prescripteurs.py import_icd.py import_ald.py backup_restore.py import_service.py docs_api.py patient_sync.py seed_togo_admin.py price_dimension_utils.py ./
+COPY tns/ ./tns/
+COPY migrations/ ./migrations/
+COPY docs/ ./docs/
+
+# Copy consumer service files (flat into /app/)
+COPY rabbitmq_service/publisher_service.py ./
+COPY rabbitmq_service/consumer_service.py ./
+COPY rabbitmq_service/consumer_config.py ./
+COPY rabbitmq_service/data_provider.py ./
+COPY rabbitmq_service/request_handler.py ./
+COPY rabbitmq_service/message_protocol.py ./
+COPY rabbitmq_service/subscriber_registry.py ./
+COPY rabbitmq_service/notification_service.py ./
+COPY rabbitmq_service/healthcheck.py ./
+COPY rabbitmq_service/message_logger.py ./
+
+# Non-root user
+RUN useradd -m -u 1000 consumer && chown -R consumer:consumer /app
+USER consumer
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8081/health')" || exit 1
+
+EXPOSE 8081
+
+CMD ["python", "consumer_service.py"]

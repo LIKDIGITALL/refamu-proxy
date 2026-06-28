@@ -4,6 +4,8 @@ import { useEffect, useState, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import {
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
   Save,
   CheckCircle2,
   XCircle,
@@ -15,6 +17,7 @@ import {
 import { getModelConfig } from '@/lib/admin-model-registry';
 import {
   adminGet,
+  adminGetNeighbors,
   adminUpdate,
   adminDelete,
   adminPublish,
@@ -44,11 +47,11 @@ function computeParts(base: string, taux: string) {
   const baseNum = base ? parseFloat(base) : null;
   const tauxNum = parseTaux(taux);
   if (baseNum == null || tauxNum == null || isNaN(baseNum)) {
-    return { part_inam: '', part_assure: '' };
+    return { inam_share: '', insured_share: '' };
   }
   const partCnss = Math.round(baseNum * tauxNum / 100);
   const partAssure = Math.round(baseNum - partCnss);
-  return { part_inam: String(partCnss), part_assure: String(partAssure) };
+  return { inam_share: String(partCnss), insured_share: String(partAssure) };
 }
 
 // ---------------------------------------------------------------------------
@@ -90,22 +93,22 @@ function TarifRow({ tarif, onSaved, typePrestataireOptions }: TarifRowProps) {
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [values, setValues] = useState({
-    type_prestataire: String(tarif.type_prestataire ?? ''),
-    base_remboursement: tarif.base_remboursement != null ? String(tarif.base_remboursement) : '',
-    taux_remboursement: String(tarif.taux_remboursement ?? ''),
-    part_inam: tarif.part_inam != null ? String(tarif.part_inam) : '',
-    part_assure: tarif.part_assure != null ? String(tarif.part_assure) : '',
-    date_debut: String(tarif.date_debut ?? ''),
-    date_fin: String(tarif.date_fin ?? ''),
+    level_reference: String(tarif.level_reference ?? ''),
+    base_price: tarif.base_price != null ? String(tarif.base_price) : '',
+    rate: String(tarif.rate ?? ''),
+    inam_share: tarif.inam_share != null ? String(tarif.inam_share) : '',
+    insured_share: tarif.insured_share != null ? String(tarif.insured_share) : '',
+    start_date: String(tarif.start_date ?? ''),
+    end_date: String(tarif.end_date ?? ''),
   });
 
   const updateWithAutoCalc = (patch: Partial<typeof values>) => {
     setValues((prev) => {
       const next = { ...prev, ...patch };
-      if ('base_remboursement' in patch || 'taux_remboursement' in patch) {
-        const computed = computeParts(next.base_remboursement, next.taux_remboursement);
-        next.part_inam = computed.part_inam;
-        next.part_assure = computed.part_assure;
+      if ('base_price' in patch || 'rate' in patch) {
+        const computed = computeParts(next.base_price, next.rate);
+        next.inam_share = computed.inam_share;
+        next.insured_share = computed.insured_share;
       }
       return next;
     });
@@ -115,13 +118,13 @@ function TarifRow({ tarif, onSaved, typePrestataireOptions }: TarifRowProps) {
     setSaving(true);
     try {
       const data: Record<string, unknown> = {
-        type_prestataire: values.type_prestataire || null,
-        base_remboursement: values.base_remboursement ? Number(values.base_remboursement) : null,
-        taux_remboursement: values.taux_remboursement || null,
-        part_inam: values.part_inam ? Number(values.part_inam) : null,
-        part_assure: values.part_assure ? Number(values.part_assure) : null,
-        date_debut: values.date_debut || null,
-        date_fin: values.date_fin || null,
+        level_reference: values.level_reference || null,
+        base_price: values.base_price ? Number(values.base_price) : null,
+        rate: values.rate || null,
+        inam_share: values.inam_share ? Number(values.inam_share) : null,
+        insured_share: values.insured_share ? Number(values.insured_share) : null,
+        start_date: values.start_date || null,
+        end_date: values.end_date || null,
       };
       await adminUpdate('tarifs', tarif.id as number, data);
       setEditing(false);
@@ -160,8 +163,8 @@ function TarifRow({ tarif, onSaved, typePrestataireOptions }: TarifRowProps) {
         <td className="px-3 py-2">
           <select
             title="Type prestataire"
-            value={values.type_prestataire}
-            onChange={(e) => updateWithAutoCalc({ type_prestataire: e.target.value })}
+            value={values.level_reference}
+            onChange={(e) => updateWithAutoCalc({ level_reference: e.target.value })}
             className="w-full border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
           >
             <option value="">--</option>
@@ -171,38 +174,38 @@ function TarifRow({ tarif, onSaved, typePrestataireOptions }: TarifRowProps) {
           </select>
         </td>
         <td className="px-3 py-2">
-          <input type="number" step="any" title="Base remboursement" value={values.base_remboursement}
-            onChange={(e) => updateWithAutoCalc({ base_remboursement: e.target.value })}
+          <input type="number" step="any" title="Base remboursement" value={values.base_price}
+            onChange={(e) => updateWithAutoCalc({ base_price: e.target.value })}
             className="w-full border border-gray-300 rounded px-2 py-1 text-sm text-right focus:outline-none focus:ring-1 focus:ring-blue-500"
           />
         </td>
         <td className="px-3 py-2">
-          <input type="text" title="Taux remboursement" value={values.taux_remboursement}
-            onChange={(e) => updateWithAutoCalc({ taux_remboursement: e.target.value })}
+          <input type="text" title="Taux remboursement" value={values.rate}
+            onChange={(e) => updateWithAutoCalc({ rate: e.target.value })}
             className="w-full border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
           />
         </td>
         <td className="px-3 py-2">
-          <input type="number" step="any" title="Part CNSS" value={values.part_inam}
+          <input type="number" step="any" title="Part CNSS" value={values.inam_share}
             readOnly
             className="w-full border border-gray-200 bg-gray-50 rounded px-2 py-1 text-sm text-right text-gray-500"
           />
         </td>
         <td className="px-3 py-2">
-          <input type="number" step="any" title="Part assuré" value={values.part_assure}
+          <input type="number" step="any" title="Part assuré" value={values.insured_share}
             readOnly
             className="w-full border border-gray-200 bg-gray-50 rounded px-2 py-1 text-sm text-right text-gray-500"
           />
         </td>
         <td className="px-3 py-2">
-          <input type="date" title="Date début" value={values.date_debut}
-            onChange={(e) => updateWithAutoCalc({ date_debut: e.target.value })}
+          <input type="date" title="Date début" value={values.start_date}
+            onChange={(e) => updateWithAutoCalc({ start_date: e.target.value })}
             className="w-full border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
           />
         </td>
         <td className="px-3 py-2">
-          <input type="date" title="Date fin" value={values.date_fin}
-            onChange={(e) => updateWithAutoCalc({ date_fin: e.target.value })}
+          <input type="date" title="Date fin" value={values.end_date}
+            onChange={(e) => updateWithAutoCalc({ end_date: e.target.value })}
             className="w-full border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
           />
         </td>
@@ -227,19 +230,19 @@ function TarifRow({ tarif, onSaved, typePrestataireOptions }: TarifRowProps) {
 
   return (
     <tr className="border-b border-gray-100 hover:bg-gray-50">
-      <td className="px-3 py-2.5 text-gray-900">{String(tarif.type_prestataire ?? '-')}</td>
+      <td className="px-3 py-2.5 text-gray-900">{String(tarif.level_reference ?? '-')}</td>
       <td className="px-3 py-2.5 text-right text-gray-900">
-        {tarif.base_remboursement != null ? Number(tarif.base_remboursement).toLocaleString('fr-FR') : '-'}
+        {tarif.base_price != null ? Number(tarif.base_price).toLocaleString('fr-FR') : '-'}
       </td>
-      <td className="px-3 py-2.5 text-gray-900">{String(tarif.taux_remboursement ?? '-')}</td>
+      <td className="px-3 py-2.5 text-gray-900">{String(tarif.rate ?? '-')}</td>
       <td className="px-3 py-2.5 text-right text-gray-900">
-        {tarif.part_inam != null ? Number(tarif.part_inam).toLocaleString('fr-FR') : '-'}
+        {tarif.inam_share != null ? Number(tarif.inam_share).toLocaleString('fr-FR') : '-'}
       </td>
       <td className="px-3 py-2.5 text-right text-gray-900">
-        {tarif.part_assure != null ? Number(tarif.part_assure).toLocaleString('fr-FR') : '-'}
+        {tarif.insured_share != null ? Number(tarif.insured_share).toLocaleString('fr-FR') : '-'}
       </td>
-      <td className="px-3 py-2.5 text-gray-500 text-xs">{tarif.date_debut ? String(tarif.date_debut) : '-'}</td>
-      <td className="px-3 py-2.5 text-gray-500 text-xs">{tarif.date_fin ? String(tarif.date_fin) : '-'}</td>
+      <td className="px-3 py-2.5 text-gray-500 text-xs">{tarif.start_date ? String(tarif.start_date) : '-'}</td>
+      <td className="px-3 py-2.5 text-gray-500 text-xs">{tarif.end_date ? String(tarif.end_date) : '-'}</td>
       <td className="px-3 py-2.5"><StatusBadge status={publishStatus} /></td>
       <td className="px-3 py-2.5">
         <div className="flex items-center gap-1 justify-end">
@@ -283,22 +286,22 @@ function AddTarifForm({ entityType, entityCode, onSaved, onCancel, typePrestatai
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [values, setValues] = useState({
-    type_prestataire: '',
-    base_remboursement: '',
-    taux_remboursement: '80%',
-    part_inam: '',
-    part_assure: '',
-    date_debut: new Date().toISOString().split('T')[0],
-    date_fin: '',
+    level_reference: '',
+    base_price: '',
+    rate: '80%',
+    inam_share: '',
+    insured_share: '',
+    start_date: new Date().toISOString().split('T')[0],
+    end_date: '',
   });
 
   const updateWithAutoCalc = (patch: Partial<typeof values>) => {
     setValues((prev) => {
       const next = { ...prev, ...patch };
-      if ('base_remboursement' in patch || 'taux_remboursement' in patch) {
-        const computed = computeParts(next.base_remboursement, next.taux_remboursement);
-        next.part_inam = computed.part_inam;
-        next.part_assure = computed.part_assure;
+      if ('base_price' in patch || 'rate' in patch) {
+        const computed = computeParts(next.base_price, next.rate);
+        next.inam_share = computed.inam_share;
+        next.insured_share = computed.insured_share;
       }
       return next;
     });
@@ -312,13 +315,13 @@ function AddTarifForm({ entityType, entityCode, onSaved, onCancel, typePrestatai
       const data: Record<string, unknown> = {
         entity_type: entityType,
         entity_code: entityCode,
-        type_prestataire: values.type_prestataire || null,
-        base_remboursement: values.base_remboursement ? Number(values.base_remboursement) : null,
-        taux_remboursement: values.taux_remboursement || null,
-        part_inam: values.part_inam ? Number(values.part_inam) : null,
-        part_assure: values.part_assure ? Number(values.part_assure) : null,
-        date_debut: values.date_debut,
-        date_fin: values.date_fin || null,
+        level_reference: values.level_reference || null,
+        base_price: values.base_price ? Number(values.base_price) : null,
+        rate: values.rate || null,
+        inam_share: values.inam_share ? Number(values.inam_share) : null,
+        insured_share: values.insured_share ? Number(values.insured_share) : null,
+        start_date: values.start_date,
+        end_date: values.end_date || null,
       };
       await adminCreate('tarifs', data);
       onSaved();
@@ -340,8 +343,8 @@ function AddTarifForm({ entityType, entityCode, onSaved, onCancel, typePrestatai
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
         <div>
           <label htmlFor="new-tarif-type" className="block text-xs font-medium text-gray-600 mb-1">Type prestataire</label>
-          <select id="new-tarif-type" title="Type prestataire" value={values.type_prestataire}
-            onChange={(e) => updateWithAutoCalc({ type_prestataire: e.target.value })}
+          <select id="new-tarif-type" title="Type prestataire" value={values.level_reference}
+            onChange={(e) => updateWithAutoCalc({ level_reference: e.target.value })}
             className="w-full border border-gray-300 rounded px-2 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500">
             <option value="">--</option>
             {typePrestataireOptions.map((o) => (
@@ -351,43 +354,43 @@ function AddTarifForm({ entityType, entityCode, onSaved, onCancel, typePrestatai
         </div>
         <div>
           <label htmlFor="new-tarif-base" className="block text-xs font-medium text-gray-600 mb-1">Base remboursement</label>
-          <input id="new-tarif-base" type="number" step="any" title="Base remboursement" value={values.base_remboursement}
-            onChange={(e) => updateWithAutoCalc({ base_remboursement: e.target.value })}
+          <input id="new-tarif-base" type="number" step="any" title="Base remboursement" value={values.base_price}
+            onChange={(e) => updateWithAutoCalc({ base_price: e.target.value })}
             className="w-full border border-gray-300 rounded px-2 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
           />
         </div>
         <div>
           <label htmlFor="new-tarif-taux" className="block text-xs font-medium text-gray-600 mb-1">Taux remboursement</label>
-          <input id="new-tarif-taux" type="text" title="Taux remboursement" value={values.taux_remboursement}
-            onChange={(e) => updateWithAutoCalc({ taux_remboursement: e.target.value })}
+          <input id="new-tarif-taux" type="text" title="Taux remboursement" value={values.rate}
+            onChange={(e) => updateWithAutoCalc({ rate: e.target.value })}
             className="w-full border border-gray-300 rounded px-2 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
           />
         </div>
         <div>
           <label htmlFor="new-tarif-cnss" className="block text-xs font-medium text-gray-600 mb-1">Part CNSS</label>
-          <input id="new-tarif-cnss" type="number" step="any" title="Part CNSS" value={values.part_inam}
+          <input id="new-tarif-cnss" type="number" step="any" title="Part CNSS" value={values.inam_share}
             readOnly
             className="w-full border border-gray-200 bg-gray-50 rounded px-2 py-1.5 text-sm text-gray-500"
           />
         </div>
         <div>
           <label htmlFor="new-tarif-assure" className="block text-xs font-medium text-gray-600 mb-1">Part assuré</label>
-          <input id="new-tarif-assure" type="number" step="any" title="Part assuré" value={values.part_assure}
+          <input id="new-tarif-assure" type="number" step="any" title="Part assuré" value={values.insured_share}
             readOnly
             className="w-full border border-gray-200 bg-gray-50 rounded px-2 py-1.5 text-sm text-gray-500"
           />
         </div>
         <div>
           <label htmlFor="new-tarif-debut" className="block text-xs font-medium text-gray-600 mb-1">Date début *</label>
-          <input id="new-tarif-debut" type="date" title="Date début" value={values.date_debut} required
-            onChange={(e) => updateWithAutoCalc({ date_debut: e.target.value })}
+          <input id="new-tarif-debut" type="date" title="Date début" value={values.start_date} required
+            onChange={(e) => updateWithAutoCalc({ start_date: e.target.value })}
             className="w-full border border-gray-300 rounded px-2 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
           />
         </div>
         <div>
           <label htmlFor="new-tarif-fin" className="block text-xs font-medium text-gray-600 mb-1">Date fin</label>
-          <input id="new-tarif-fin" type="date" title="Date fin" value={values.date_fin}
-            onChange={(e) => updateWithAutoCalc({ date_fin: e.target.value })}
+          <input id="new-tarif-fin" type="date" title="Date fin" value={values.end_date}
+            onChange={(e) => updateWithAutoCalc({ end_date: e.target.value })}
             className="w-full border border-gray-300 rounded px-2 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
           />
         </div>
@@ -533,6 +536,7 @@ export default function AdminDataDetailPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [neighbors, setNeighbors] = useState<{ prev_id: number | null; next_id: number | null }>({ prev_id: null, next_id: null });
 
   // Confirm dialog
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -542,8 +546,12 @@ export default function AdminDataDetailPage() {
     if (!config) return;
     setLoading(true);
     try {
-      const data = await adminGet(modelSlug, itemId);
+      const [data, nb] = await Promise.all([
+        adminGet(modelSlug, itemId),
+        adminGetNeighbors(modelSlug, itemId).catch(() => ({ prev_id: null, next_id: null })),
+      ]);
       setItem(data);
+      setNeighbors(nb);
       // Populate form values
       const v: Record<string, unknown> = {};
       config.formFields.forEach((f) => {
@@ -694,6 +702,29 @@ export default function AdminDataDetailPage() {
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
+
+        {/* Prev / Next navigation */}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            title="Précédent"
+            disabled={!neighbors.prev_id}
+            onClick={() => neighbors.prev_id && router.push(`/admin/data/${modelSlug}/${neighbors.prev_id}`)}
+            className="p-2 rounded-lg hover:bg-gray-100 text-gray-500 disabled:opacity-30 disabled:cursor-not-allowed"
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+          <button
+            type="button"
+            title="Suivant"
+            disabled={!neighbors.next_id}
+            onClick={() => neighbors.next_id && router.push(`/admin/data/${modelSlug}/${neighbors.next_id}`)}
+            className="p-2 rounded-lg hover:bg-gray-100 text-gray-500 disabled:opacity-30 disabled:cursor-not-allowed"
+          >
+            <ChevronRight className="w-5 h-5" />
+          </button>
+        </div>
+
         <div className="flex-1 min-w-0">
           <h1 className="text-xl font-bold text-gray-900 truncate">
             {config.label} #{itemId}
@@ -728,17 +759,19 @@ export default function AdminDataDetailPage() {
                 Rejeter
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                setConfirmAction('delete');
-                setConfirmOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-2 bg-red-600 text-white text-sm font-semibold rounded-lg hover:bg-red-700 transition-colors"
-            >
-              <Trash2 className="w-4 h-4" />
-              Supprimer
-            </button>
+            {config.canDelete !== false && (
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmAction('delete');
+                  setConfirmOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 bg-red-600 text-white text-sm font-semibold rounded-lg hover:bg-red-700 transition-colors"
+              >
+                <Trash2 className="w-4 h-4" />
+                Supprimer
+              </button>
+            )}
           </div>
         )}
       </div>
