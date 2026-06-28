@@ -154,11 +154,13 @@ services:
         condition: service_healthy
     env_file:
       - .env
+    environment:
+      - PORT=8080
     networks:
       - default
       - rabbitmq_net
     ports:
-      - "8080:8080"
+      - "${PUBLISHER_HOST_PORT:-8080}:8080"
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8080/health')\""]
       interval: 15s
@@ -184,7 +186,7 @@ services:
       - default
       - rabbitmq_net
     ports:
-      - "8081:8081"
+      - "${CONSUMER_HOST_PORT:-8081}:8081"
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8081/health')\""]
       interval: 15s
@@ -215,7 +217,7 @@ services:
       - BRIDGE_EXCHANGE=siamu.bridge
       - BRIDGE_ENABLED=true
     ports:
-      - "8085:8082"
+      - "${PATIENT_INGEST_HOST_PORT:-8085}:8082"
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8082/health')\""]
       interval: 15s

@@ -169,6 +169,9 @@ class SejourHospitalier(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     type_prestataire = db.Column(db.String(100), nullable=False, index=True)
     salle_hospitalisation = db.Column(db.String(200), nullable=False)
+    type_commodite = db.Column(db.String(50), nullable=True, index=True)
+    room_min = db.Column(db.Integer, nullable=True)
+    room_max = db.Column(db.Integer, nullable=True)
     libelle_duree_sejour = db.Column(db.String(100), nullable=False)
     jour_debut = db.Column(db.Integer, nullable=False)
     jour_fin = db.Column(db.Integer, nullable=True)  # -1 = unlimited

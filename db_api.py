@@ -12,43 +12,33 @@ from datetime import datetime
 from extensions import db
 from decorators import jwt_or_api_key_required, apply_publish_filter
 from models import ActeMedical, ProduitPharmaceutique, Tarif, ConsumerState, SearchLog, SejourHospitalier, Prestataire, Prescripteur, TypePrestataire, Patient, Disease, AldRef, Region, Prefecture, Commune
-from price_dimension_utils import resolve_price_dimensions
+from price_dimension_utils import (
+    resolve_price_dimensions,
+    resolve_provider_type_default_level,
+)
 
 db_bp = Blueprint("db_api", __name__, url_prefix="/api/v2/db")
 
 
 def resolve_provider_care_level(type_prestataire=None, niveau_soins=None):
-    """Resolve care level using PrestaPlus source of truth.
-
-    Priority is explicit `niveau_soins`, then the `types_prestataire`
-    mapping. The returned fields match the SIAMU bridge provider payload.
-    """
+    """Resolve explicit provider level without inferring it from provider type."""
     explicit = str(niveau_soins or "").strip()
     type_name = str(type_prestataire or "").strip()
+    type_default_level = resolve_provider_type_default_level(type_name)
     if explicit:
         return {
             "level": explicit,
             "ref_level_reference": explicit,
             "ref_level_name": type_name,
             "current_level_name": explicit,
+            "provider_type_default_level_reference": type_default_level,
         }
-    if type_name:
-        tp = TypePrestataire.query.filter(
-            func.upper(TypePrestataire.nom) == type_name.upper()
-        ).first()
-        if tp:
-            level = str(tp.niveau_soins)
-            return {
-                "level": level,
-                "ref_level_reference": level,
-                "ref_level_name": tp.nom,
-                "current_level_name": level,
-            }
     return {
         "level": "",
         "ref_level_reference": "",
         "ref_level_name": type_name,
         "current_level_name": "",
+        "provider_type_default_level_reference": type_default_level,
     }
 
 
@@ -444,38 +434,30 @@ def get_produit(code):
 # ---------------------------------------------------------------------------
 
 def _parse_room_beds(salle):
-    """Extract bed_min and bed_max from salle description text.
-
-    Returns (min, max) where both default to 0 when no bed info is found.
-    room_min = bed_min (nombre de lits par chambre).
-    """
-    import re
-    if not salle:
-        return 0, 0
-    lower = salle.lower()
-    # "Salle commune 3 à 6 lits" → min=3, max=6
-    m = re.search(r'(\d+)\s*[àa]\s*(\d+)\s*lit', lower)
-    if m:
-        return int(m.group(1)), int(m.group(2))
-    # "avec 2 lits" / "avec 1 lit" → min=1, max=N
-    m = re.search(r'avec\s*(\d+)\s*lit', lower)
-    if m:
-        n = int(m.group(1))
-        return 1, n
-    # No bed info (Réanimation, Salle d'observation, etc.)
-    return 0, 0
+    """Compatibility wrapper for room capacity parsing."""
+    from hospitalisation_room_types import parse_room_capacity
+    return parse_room_capacity(salle)
 
 
 def _sejour_to_dict(s):
-    room_min, room_max = _parse_room_beds(s.salle_hospitalisation)
+    from hospitalisation_room_types import client_room_type, normalize_type_commodite
+    parsed_room_min, parsed_room_max = _parse_room_beds(s.salle_hospitalisation)
+    room_min = s.room_min if s.room_min is not None else parsed_room_min
+    room_max = s.room_max if s.room_max is not None else parsed_room_max
     dims = resolve_price_dimensions(s.type_prestataire)
+    type_commodite = normalize_type_commodite(s.type_commodite, s.salle_hospitalisation)
     return {
         "id": s.id,
         **dims,
+        "type_commodite": type_commodite,
         "room_type": s.salle_hospitalisation or "",
+        "room_type_code": client_room_type(type_commodite, s.salle_hospitalisation),
         "room_name": s.salle_hospitalisation or "",
+        "salle_hospitalisation": s.salle_hospitalisation or "",
         "room_min": room_min,
         "room_max": room_max,
+        "bed_min": room_min,
+        "bed_max": room_max,
         "duration_name": s.libelle_duree_sejour or "",
         "duration_min": s.jour_debut or 0,
         "duration_max": s.jour_fin if s.jour_fin is not None else -1,
@@ -548,6 +530,13 @@ def sejours_salles():
     return _resp(data=[r[0] for r in rows])
 
 
+@db_bp.route("/sejours/types-commodite", methods=["GET"])
+@jwt_or_api_key_required
+def sejours_types_commodite():
+    from hospitalisation_room_types import ROOM_COMMODITY_OPTIONS
+    return _resp(data=ROOM_COMMODITY_OPTIONS)
+
+
 @db_bp.route("/sejours/durees", methods=["GET"])
 @jwt_or_api_key_required
 def sejours_durees():
@@ -599,6 +588,9 @@ def _prestataire_to_dict(p):
         "ref_level_reference": level_info["ref_level_reference"],
         "ref_level_name": level_info["ref_level_name"],
         "current_level_name": level_info["current_level_name"],
+        "provider_type_default_level_reference": level_info[
+            "provider_type_default_level_reference"
+        ],
         "medical_region": p.region or "",
         "medical_district": p.district_sanitaire or "",
         "status": p.statut or "",

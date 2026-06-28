@@ -20,12 +20,14 @@ class HospitalisationService:
         self.db = db.session
 
     COMMODITE_LABELS = {
-        'fan': 'Chambre ventilee',
         'ac': 'Cabine climatisee',
+        'fan': 'Chambre ventilee',
         'common': 'Salle commune',
         'observation': "Salle d'observation",
         'reanimation': 'Reanimation',
+        'rea': 'Reanimation polyvalente',
     }
+    COMMODITE_ORDER = ('ac', 'fan', 'common', 'observation', 'reanimation', 'rea')
 
     def get_options(self) -> dict:
         """Retourne les options disponibles pour la simulation"""
@@ -60,8 +62,14 @@ class HospitalisationService:
             if row[1] is not None and row[2] is not None:
                 commodite_map[code].add((row[1], row[2]))
 
+        ordered_codes = list(self.COMMODITE_ORDER)
+        ordered_codes.extend(
+            sorted(code for code in commodite_map if code not in self.COMMODITE_LABELS)
+        )
+
         commodites = []
-        for code, bed_options_set in sorted(commodite_map.items()):
+        for code in ordered_codes:
+            bed_options_set = commodite_map.get(code, set())
             label = self.COMMODITE_LABELS.get(code, code)
             bed_options = []
             for bed_min, bed_max in sorted(bed_options_set):

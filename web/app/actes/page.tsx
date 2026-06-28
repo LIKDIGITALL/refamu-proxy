@@ -382,7 +382,9 @@ function ActesPageContent() {
                                   key={t.id}
                                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium ${tarifColors[i % tarifColors.length]}`}
                                 >
-                                  {t.level_reference ? `${t.level_reference}: ${formatAmount(t.base_price)}` : formatAmount(t.base_price)}
+                                  {(t.provider_type || t.type_prestataire || t.level_reference)
+                                    ? `${t.provider_type || t.type_prestataire || t.level_reference}: ${formatAmount(t.base_price)}`
+                                    : formatAmount(t.base_price)}
                                 </span>
                               )) : <span className="text-xs text-gray-400">Aucun tarif</span>}
                             </div>

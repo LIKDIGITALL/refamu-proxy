@@ -93,7 +93,7 @@ function TarifRow({ tarif, onSaved, typePrestataireOptions }: TarifRowProps) {
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [values, setValues] = useState({
-    level_reference: String(tarif.level_reference ?? ''),
+    provider_type: String(tarif.provider_type ?? tarif.type_prestataire ?? ''),
     base_price: tarif.base_price != null ? String(tarif.base_price) : '',
     rate: String(tarif.rate ?? ''),
     inam_share: tarif.inam_share != null ? String(tarif.inam_share) : '',
@@ -118,7 +118,7 @@ function TarifRow({ tarif, onSaved, typePrestataireOptions }: TarifRowProps) {
     setSaving(true);
     try {
       const data: Record<string, unknown> = {
-        level_reference: values.level_reference || null,
+        provider_type: values.provider_type || null,
         base_price: values.base_price ? Number(values.base_price) : null,
         rate: values.rate || null,
         inam_share: values.inam_share ? Number(values.inam_share) : null,
@@ -163,8 +163,8 @@ function TarifRow({ tarif, onSaved, typePrestataireOptions }: TarifRowProps) {
         <td className="px-3 py-2">
           <select
             title="Type prestataire"
-            value={values.level_reference}
-            onChange={(e) => updateWithAutoCalc({ level_reference: e.target.value })}
+            value={values.provider_type}
+            onChange={(e) => updateWithAutoCalc({ provider_type: e.target.value })}
             className="w-full border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
           >
             <option value="">--</option>
@@ -230,7 +230,7 @@ function TarifRow({ tarif, onSaved, typePrestataireOptions }: TarifRowProps) {
 
   return (
     <tr className="border-b border-gray-100 hover:bg-gray-50">
-      <td className="px-3 py-2.5 text-gray-900">{String(tarif.level_reference ?? '-')}</td>
+      <td className="px-3 py-2.5 text-gray-900">{String(tarif.provider_type ?? tarif.type_prestataire ?? '-')}</td>
       <td className="px-3 py-2.5 text-right text-gray-900">
         {tarif.base_price != null ? Number(tarif.base_price).toLocaleString('fr-FR') : '-'}
       </td>
@@ -286,7 +286,7 @@ function AddTarifForm({ entityType, entityCode, onSaved, onCancel, typePrestatai
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [values, setValues] = useState({
-    level_reference: '',
+    provider_type: '',
     base_price: '',
     rate: '80%',
     inam_share: '',
@@ -315,7 +315,7 @@ function AddTarifForm({ entityType, entityCode, onSaved, onCancel, typePrestatai
       const data: Record<string, unknown> = {
         entity_type: entityType,
         entity_code: entityCode,
-        level_reference: values.level_reference || null,
+        provider_type: values.provider_type || null,
         base_price: values.base_price ? Number(values.base_price) : null,
         rate: values.rate || null,
         inam_share: values.inam_share ? Number(values.inam_share) : null,
@@ -343,8 +343,8 @@ function AddTarifForm({ entityType, entityCode, onSaved, onCancel, typePrestatai
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-3">
         <div>
           <label htmlFor="new-tarif-type" className="block text-xs font-medium text-gray-600 mb-1">Type prestataire</label>
-          <select id="new-tarif-type" title="Type prestataire" value={values.level_reference}
-            onChange={(e) => updateWithAutoCalc({ level_reference: e.target.value })}
+          <select id="new-tarif-type" title="Type prestataire" value={values.provider_type}
+            onChange={(e) => updateWithAutoCalc({ provider_type: e.target.value })}
             className="w-full border border-gray-300 rounded px-2 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500">
             <option value="">--</option>
             {typePrestataireOptions.map((o) => (
@@ -869,11 +869,15 @@ export default function AdminDataDetailPage() {
                         className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                       >
                         <option value="">-- Choisir --</option>
-                        {field.options.map((o) => (
-                          <option key={o} value={o}>
-                            {o}
-                          </option>
-                        ))}
+                        {field.options.map((o) => {
+                          const value = typeof o === 'string' ? o : o.value;
+                          const label = typeof o === 'string' ? o : o.label;
+                          return (
+                            <option key={value} value={value}>
+                              {label}
+                            </option>
+                          );
+                        })}
                       </select>
                     ) : (
                       <input

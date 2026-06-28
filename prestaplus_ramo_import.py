@@ -21,6 +21,7 @@ import openpyxl
 import requests
 
 from extensions import db
+from hospitalisation_room_types import normalize_type_commodite, parse_room_capacity
 from models import ActeMedical, ProduitPharmaceutique, SejourHospitalier, Tarif
 
 
@@ -543,6 +544,8 @@ def _import_hospitalisation(worksheet, headers: Dict[str, int], *, user_id: Opti
 
     for row in _iter_dict_rows(worksheet, headers):
         room = _clean_str(row.get("chambre"))
+        type_commodite = normalize_type_commodite(row.get("type_commodite"), room)
+        room_min, room_max = parse_room_capacity(room)
         provider = _normalize_provider(row.get("type_prestataire"))
         rate = _to_decimal(row.get("taux_remboursement")) or Decimal("0")
         if not room or not provider:
@@ -573,6 +576,9 @@ def _import_hospitalisation(worksheet, headers: Dict[str, int], *, user_id: Opti
 
             sejour.jour_debut = day_start
             sejour.jour_fin = day_end
+            sejour.type_commodite = type_commodite
+            sejour.room_min = room_min
+            sejour.room_max = room_max
             sejour.base_remboursement = base_price
             sejour.taux_prise_en_charge = rate
             _mark_published(sejour, user_id, now)

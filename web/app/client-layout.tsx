@@ -91,7 +91,7 @@ function MobileFilterDrawer({
         <div className="flex items-center justify-between p-4 border-b border-gray-200">
           <div className="flex items-center gap-2">
             <Filter className="w-5 h-5 text-amber-600" />
-            <span className="font-semibold text-gray-900">Niveau de prestation</span>
+            <span className="font-semibold text-gray-900">Type prestataire</span>
           </div>
           <button
             type="button"
@@ -115,7 +115,7 @@ function MobileFilterDrawer({
                 : 'hover:bg-gray-100 text-gray-700'
             }`}
           >
-            Tous les niveaux
+            Tous les types
           </button>
           {typesPrestataires.map((t) => (
             <button
@@ -437,7 +437,7 @@ function LayoutInner({ children }: { children: ReactNode }) {
             {!isTns && typesPrestataires.length > 0 && (
               <button
                 type="button"
-                title="Filtrer par niveau de prestation"
+                title="Filtrer par type prestataire"
                 onClick={() => setFilterDrawerOpen(true)}
                 className="p-2 rounded-lg hover:bg-amber-50 text-amber-600 relative"
               >
@@ -467,15 +467,15 @@ function LayoutInner({ children }: { children: ReactNode }) {
           <div className="px-4 lg:px-8 py-2 flex items-center gap-3">
             <Filter className="w-4 h-4 text-amber-600 shrink-0" />
             <span className="text-sm font-medium text-amber-800 whitespace-nowrap">
-              Niveau de prestation :
+              Type prestataire :
             </span>
             <select
-              title="Filtrer par niveau de prestation"
+              title="Filtrer par type prestataire"
               value={globalPrestataire}
               onChange={(e) => setGlobalPrestataire(e.target.value)}
               className="border border-amber-300 rounded-lg px-3 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-amber-400"
             >
-              <option value="">Tous les niveaux</option>
+              <option value="">Tous les types</option>
               {typesPrestataires.map((t) => (
                 <option key={t} value={t}>{t}</option>
               ))}

@@ -138,7 +138,10 @@ function SimulateurActes() {
 
   // Helper: get tarif for a given prestataire type
   const getTarifForType = (acte: Acte, type: string): Tarif | null => {
-    return acte.prices?.find((t) => t.level_reference === type && t.active) || null;
+    return acte.prices?.find((t) => {
+      const providerType = t.provider_type || t.type_prestataire || t.level_reference;
+      return providerType === type && t.active;
+    }) || null;
   };
 
   // Select acte
@@ -152,7 +155,9 @@ function SimulateurActes() {
         setSelectedActe(data);
         setSearchQuery(data.label || data.code);
         const activeTarifs = data.prices?.filter((t) => t.active) || [];
-        const types = activeTarifs.map((t) => t.level_reference).filter(Boolean);
+        const types = activeTarifs
+          .map((t) => t.provider_type || t.type_prestataire || t.level_reference)
+          .filter((value): value is string => Boolean(value));
         let selectedType = '';
         if (globalPrestataire && types.includes(globalPrestataire)) {
           selectedType = globalPrestataire;
@@ -215,7 +220,9 @@ function SimulateurActes() {
   }, [selectedActe, typePrestataire, prixPrestataire, calculate]);
 
   const activeTarifs = selectedActe?.prices?.filter((t) => t.active) || [];
-  const availableTypes = activeTarifs.map((t) => t.level_reference).filter(Boolean) as string[];
+  const availableTypes = activeTarifs
+    .map((t) => t.provider_type || t.type_prestataire || t.level_reference)
+    .filter((value): value is string => Boolean(value));
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

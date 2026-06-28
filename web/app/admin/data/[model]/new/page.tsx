@@ -202,11 +202,15 @@ export default function AdminDataNewPage() {
                     className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                   >
                     <option value="">-- Choisir --</option>
-                    {field.options.map((o) => (
-                      <option key={o} value={o}>
-                        {o}
-                      </option>
-                    ))}
+                    {field.options.map((o) => {
+                      const value = typeof o === 'string' ? o : o.value;
+                      const label = typeof o === 'string' ? o : o.label;
+                      return (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      );
+                    })}
                   </select>
                 ) : (
                   <input

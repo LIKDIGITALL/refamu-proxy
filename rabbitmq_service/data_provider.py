@@ -1328,7 +1328,7 @@ class DataProvider:
         }
 
     @staticmethod
-    def _tns_hospi_to_sejour_rows(h, tp_name_to_level=None):
+    def _tns_hospi_to_sejour_rows(h):
         """Transform a TnsActeHospitalisation into flat sejour rows (same shape as CNSS).
 
         Each hospitalisation row is crossed with the parent acte's
@@ -1336,12 +1336,8 @@ class DataProvider:
         Pricing comes from the hospitalisation's own historique_tarifs
         (latest entry).
 
-        Args:
-            tp_name_to_level: dict mapping type_prestataire name → niveau_soins from types_prestataire table
         """
         rows = []
-        if tp_name_to_level is None:
-            tp_name_to_level = {}
 
         # Get latest tarif from the hospitalisation row
         tarif = h.historique_tarifs[0] if h.historique_tarifs else None
@@ -1365,17 +1361,23 @@ class DataProvider:
         # Extract start_date from latest tarif
         start_date = tarif.date_debut.isoformat() if tarif and tarif.date_debut else None
 
+        from hospitalisation_room_types import client_room_type, normalize_type_commodite
         from price_dimension_utils import resolve_price_dimensions
         for tp in types_prestataire:
-            level_ref = tp_name_to_level.get(tp.upper().strip(), tp) if tp else ""
-            dims = resolve_price_dimensions(tp, niveau_soins=level_ref)
+            dims = resolve_price_dimensions(tp)
+            type_commodite = normalize_type_commodite(h.type_commodite, h.salle_hospitalisation)
             rows.append({
                 "id": h.id,
                 **dims,
+                "type_commodite": type_commodite,
                 "room_type": h.salle_hospitalisation or "",
+                "room_type_code": client_room_type(type_commodite, h.salle_hospitalisation),
                 "room_name": h.salle_hospitalisation or "",
+                "salle_hospitalisation": h.salle_hospitalisation or "",
                 "room_min": h.bed_min if h.bed_min is not None else 0,
                 "room_max": h.bed_max if h.bed_max is not None else 0,
+                "bed_min": h.bed_min if h.bed_min is not None else 0,
+                "bed_max": h.bed_max if h.bed_max is not None else 0,
                 "duration_name": h.duree_sejour or "",
                 "duration_min": h.jour_debut or 0,
                 "duration_max": h.jour_fin if h.jour_fin is not None else -1,
@@ -1390,7 +1392,6 @@ class DataProvider:
     @staticmethod
     def _export_tns_sejours(params):
         from tns.models import TnsActeHospitalisation, TnsActe
-        from models import TypePrestataire
 
         page = max(1, int(params.get("page", 1)))
         page_size = min(5000, max(1, int(params.get("page_size", 1000))))
@@ -1404,15 +1405,10 @@ class DataProvider:
         total = q.count()
         items = q.offset((page - 1) * page_size).limit(page_size).all()
 
-        # Build case-insensitive name → niveau_soins mapping
-        tp_name_to_level = {}
-        for tp in TypePrestataire.query.all():
-            tp_name_to_level[tp.nom.upper().strip()] = tp.niveau_soins
-
         # Flatten: each hospitalisation row may produce multiple sejour rows
         flat_items = []
         for h in items:
-            flat_items.extend(DataProvider._tns_hospi_to_sejour_rows(h, tp_name_to_level))
+            flat_items.extend(DataProvider._tns_hospi_to_sejour_rows(h))
 
         return {
             "items": flat_items,
@@ -1734,26 +1730,13 @@ class DataProvider:
 
     @staticmethod
     def _upsert_prestataire(data):
-        from models import Prestataire, TypePrestataire
+        from models import Prestataire
         from extensions import db
         from datetime import datetime
-        from sqlalchemy import func
 
         code = (data.get("code") or "").strip()
         if not code:
             return {"error": "Missing required field: code"}
-
-        def _resolve_niveau_soins(type_prestataire, niveau_soins):
-            explicit = str(niveau_soins or "").strip()
-            if explicit:
-                return explicit
-            type_name = str(type_prestataire or "").strip()
-            if not type_name:
-                return ""
-            tp = TypePrestataire.query.filter(
-                func.upper(TypePrestataire.nom) == type_name.upper()
-            ).first()
-            return str(tp.niveau_soins) if tp else ""
 
         prest = Prestataire.query.filter_by(code=code).first()
         action = "updated"
@@ -1766,11 +1749,8 @@ class DataProvider:
         prest.reference = data.get("reference") or prest.reference
         prest.type_prestataire = data.get("type_prestataire") or prest.type_prestataire
         prest.secteur = data.get("secteur") or prest.secteur
-        prest.niveau_soins = (
-            data.get("niveau_soins")
-            or prest.niveau_soins
-            or _resolve_niveau_soins(prest.type_prestataire, None)
-        )
+        if data.get("niveau_soins") not in (None, ""):
+            prest.niveau_soins = str(data.get("niveau_soins")).strip()
         prest.region = data.get("region") or prest.region
         prest.district_sanitaire = data.get("district_sanitaire") or prest.district_sanitaire
         prest.statut = data.get("statut") or prest.statut

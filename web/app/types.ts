@@ -2,6 +2,8 @@ export interface Tarif {
   id: number;
   entity_type: string;
   entity_code: string;
+  provider_type?: string | null;
+  type_prestataire?: string | null;
   level_reference: string | null;
   base_price: number | null;
   rate: string | null;
@@ -46,8 +48,17 @@ export interface Produit {
 
 export interface SejourHospitalier {
   id: number;
+  provider_type?: string;
+  provider_type_default_level_reference?: string;
   level_reference: string;
   room_type: string;
+  type_commodite?: string;
+  room_name?: string;
+  salle_hospitalisation?: string;
+  room_min?: number;
+  room_max?: number;
+  bed_min?: number;
+  bed_max?: number;
   duration_name: string;
   duration_min: number;
   duration_max: number | null;
@@ -63,6 +74,7 @@ export interface Prestataire {
   type: string | null;
   sector: string | null;
   level: string | null;
+  provider_type_default_level_reference?: string | null;
   medical_region: string | null;
   medical_district: string | null;
   status: string | null;
