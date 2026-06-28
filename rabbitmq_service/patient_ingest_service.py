@@ -195,6 +195,7 @@ class PatientIngestService:
                 if response.get("status") == "success":
                     await self._notify_subscribers(response)
                     await self._publish_to_bridge(response)
+                    await self._publish_to_refdata(response)
 
                 self.metrics[lane]["processed"] += 1
 
@@ -334,6 +335,17 @@ class PatientIngestService:
                     'employer_name': data.get('employer_name', ''),
                     'main_insured_name': data.get('main_insured_name', ''),
                     'main_insured_card_number': data.get('main_insured_card_number', ''),
+                    'main_insured_address': data.get('main_insured_address', ''),
+                    'main_insured_region': data.get('main_insured_region', ''),
+                    'main_insured_prefecture': data.get('main_insured_prefecture', ''),
+                    'main_insured_commune': data.get('main_insured_commune') or data.get('main_insured_municipality', ''),
+                    'main_insured_city': data.get('main_insured_city', ''),
+                    'main_insured_quartier': data.get('main_insured_quartier') or data.get('main_insured_district', ''),
+                    'main_insured_country': data.get('main_insured_country', ''),
+                    'main_insured_phone': data.get('main_insured_phone', ''),
+                    'main_insured_latitude': data.get('main_insured_latitude', ''),
+                    'main_insured_longitude': data.get('main_insured_longitude', ''),
+                    'main_insured_location_source': data.get('main_insured_location_source') or data.get('source_instance', ''),
                     'family_id': data.get('family_id') or 0,
                     'relation': data.get('relation', ''),
                     'relation_code': data.get('relation_code', ''),
@@ -400,6 +412,117 @@ class PatientIngestService:
                 )
         except Exception as e:
             logger.error(f"Bridge publish error: {e}")
+
+    async def _publish_to_refdata(self, response: dict):
+        """Publish full patient payloads to SIAMU refdata topic exchange.
+
+        Clients that install siamu_patients/siamu_medical_client consume these
+        messages with the RefamuPatientHandler and persist them in
+        siamu.patient.base. The client-side consumer logs receipt, processing,
+        ACK/NACK in Messages MQ.
+        """
+        if not self.config.SIAMU_REFDATA_ENABLED:
+            return
+
+        action = response.get("action", "")
+        patient_data = response.get("patient")
+        patient_id = response.get("patient_id")
+        patient_records = response.get("patients") or []
+
+        if not patient_data and not patient_records:
+            return
+
+        action_map = {
+            "created": "create",
+            "updated": "update",
+            "deactivated": "delete",
+            "compliance_updated": "update",
+            "imported": "update",
+        }
+        event_action = action_map.get(action, "update")
+        method_map = {
+            "create": "create",
+            "update": "write",
+            "delete": "unlink",
+        }
+        method = method_map.get(event_action, "write")
+
+        records = (
+            [(patient_id, patient_data)]
+            if patient_data
+            else [(data.get("id"), data) for data in patient_records]
+        )
+
+        published = 0
+        errors = 0
+        for record_id, data in records:
+            amu = data.get("amu_number") or data.get("name") or record_id or ""
+            routing_key = f"refdata.patients.{event_action}"
+            message = {
+                "exchange": self.config.SIAMU_REFDATA_EXCHANGE,
+                "routing_key": routing_key,
+                "event_type": "refdata_sync",
+                "action": event_action,
+                "model": "patients",
+                "method": method,
+                "record_id": record_id,
+                "source": "refamu",
+                "source_entity": "patients",
+                "source_action": action,
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "data": data,
+            }
+
+            try:
+                result = await self.publisher.publish_to_topic(
+                    self.config.SIAMU_REFDATA_EXCHANGE,
+                    routing_key,
+                    message,
+                )
+                if result.get("success"):
+                    published += 1
+                    logger.info(
+                        f"SIAMU refdata: published patient {amu} "
+                        f"to {self.config.SIAMU_REFDATA_EXCHANGE}/{routing_key}"
+                    )
+                    self._log(
+                        direction="sent",
+                        exchange=self.config.SIAMU_REFDATA_EXCHANGE,
+                        routing_key=routing_key,
+                        entity_type="patients",
+                        action=event_action,
+                        record_id=amu,
+                        destination=self.config.SIAMU_REFDATA_EXCHANGE,
+                        status="success",
+                        payload_summary=f"refdata patient.{event_action} amu={amu}",
+                    )
+                else:
+                    errors += 1
+                    err = result.get("error", "")
+                    logger.warning(
+                        f"SIAMU refdata: failed to publish patient {amu}: {err}"
+                    )
+                    self._log(
+                        direction="sent",
+                        exchange=self.config.SIAMU_REFDATA_EXCHANGE,
+                        routing_key=routing_key,
+                        entity_type="patients",
+                        action=event_action,
+                        record_id=amu,
+                        destination=self.config.SIAMU_REFDATA_EXCHANGE,
+                        status="error",
+                        error_message=str(err)[:500],
+                        payload_summary=f"refdata patient.{event_action} amu={amu}",
+                    )
+            except Exception as e:
+                errors += 1
+                logger.error(f"SIAMU refdata patient publish error: {e}")
+
+        if published or errors:
+            logger.info(
+                f"SIAMU refdata patient publish summary: "
+                f"published={published}, errors={errors}, total={len(records)}"
+            )
 
     def _log(self, **kwargs):
         """Persist a message log entry."""

@@ -16,6 +16,7 @@ import {
   adminTriggerConsumerSync,
   adminImportSejours,
   adminImportPrescripteurs,
+  adminImportPrestaplusRamo,
   adminImportTns,
   adminBackfillActesLibelle,
   adminCleanupTnsActesSansCode,
@@ -103,6 +104,24 @@ const TNS_IMPORTS = [
   { key: 'actes-specifiques', label: 'Actes Spécifiques', fileKey: 'tns_specifiques' },
 ];
 
+const PRESTAPLUS_RAMO_IMPORTS = [
+  {
+    key: 'actes' as const,
+    label: 'Actes',
+    url: 'https://prestaplus.inam.tg/Control/exportExcel.php?type=actes',
+  },
+  {
+    key: 'medicaments' as const,
+    label: 'Médicaments',
+    url: 'https://prestaplus.inam.tg/Control/exportExcel.php?type=medicaments',
+  },
+  {
+    key: 'hospitalisation' as const,
+    label: 'Hospitalisation',
+    url: 'https://prestaplus.inam.tg/Control/exportExcel.php?type=hospitalisation',
+  },
+];
+
 // ---------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------
@@ -175,6 +194,38 @@ export default function AdminUpdatesPage() {
       fetchStatus();
     } catch {
       addMessage('error', 'Erreur lors de l\'import des prescripteurs');
+    }
+  };
+
+  const formatPrestaplusResult = (result: Record<string, unknown>) => {
+    return Object.entries(result).map(([key, raw]) => {
+      const value = raw as Record<string, unknown>;
+      if (value.success === false) return `${key}: erreur`;
+      const created = Number(value.created ?? 0);
+      const updated = Number(value.updated ?? 0);
+      const tariffsCreated = Number(value.tariffs_created ?? 0);
+      const tariffsUpdated = Number(value.tariffs_updated ?? 0);
+      const sejoursCreated = Number(value.sejours_created ?? 0);
+      const sejoursUpdated = Number(value.sejours_updated ?? 0);
+      const totalCreated = created + sejoursCreated;
+      const totalUpdated = updated + sejoursUpdated;
+      const tariffText = tariffsCreated || tariffsUpdated
+        ? `, tarifs ${tariffsCreated}/${tariffsUpdated}`
+        : '';
+      return `${key}: ${totalCreated} créés, ${totalUpdated} mis à jour${tariffText}`;
+    }).join(' — ');
+  };
+
+  const handleImportPrestaplusRamo = async (
+    type: 'actes' | 'hospitalisation' | 'medicaments' | 'all',
+    url?: string
+  ) => {
+    try {
+      const result = await adminImportPrestaplusRamo(type, url);
+      addMessage('success', `PRESTA+ RAMO: ${formatPrestaplusResult(result)}`);
+      fetchStatus();
+    } catch {
+      addMessage('error', 'Erreur lors de l\'import PRESTA+ RAMO');
     }
   };
 
@@ -341,6 +392,46 @@ export default function AdminUpdatesPage() {
                   </div>
                 </div>
               )}
+            </div>
+          </div>
+
+          {/* Section B: PRESTA+ RAMO Excel exports */}
+          <div className="bg-white rounded-xl border border-gray-200">
+            <div className="px-5 py-4 border-b border-gray-200 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
+                <h2 className="font-semibold text-gray-900">PRESTA+ RAMO</h2>
+              </div>
+              {isAdmin && (
+                <ActionButton
+                  label="Tout importer"
+                  loadingLabel="Import..."
+                  icon={Play}
+                  onClick={() => handleImportPrestaplusRamo('all')}
+                  color="green"
+                />
+              )}
+            </div>
+            <div className="p-5">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {PRESTAPLUS_RAMO_IMPORTS.map((item) => (
+                  <div key={item.key} className="border border-gray-200 rounded-lg p-4">
+                    <div className="flex items-center justify-between mb-3">
+                      <h3 className="font-medium text-gray-900">{item.label}</h3>
+                    </div>
+                    <p className="text-xs text-gray-500 mb-3 break-all">{item.url}</p>
+                    {isAdmin && (
+                      <ActionButton
+                        label="Importer"
+                        loadingLabel="Import..."
+                        icon={Play}
+                        onClick={() => handleImportPrestaplusRamo(item.key, item.url)}
+                        color="green"
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
 

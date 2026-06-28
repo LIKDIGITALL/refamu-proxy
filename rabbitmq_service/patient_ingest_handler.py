@@ -27,6 +27,12 @@ PATIENT_FIELDS = [
     "card_number", "card_type", "insurance_number",
     "employer_number", "employer_name",
     "main_insured_name", "main_insured_card_number",
+    "main_insured_address", "main_insured_region",
+    "main_insured_prefecture", "main_insured_commune",
+    "main_insured_city", "main_insured_quartier",
+    "main_insured_country", "main_insured_phone",
+    "main_insured_latitude", "main_insured_longitude",
+    "main_insured_location_source",
     "family_id", "relation", "relation_code",
     "active", "is_deceased", "is_compliant",
     "eligibility_state", "eligibility_block_reason", "eligibility_reason",
@@ -128,6 +134,11 @@ FIELD_MAX_LENGTHS = {
     "card_number": 50, "card_type": 50, "insurance_number": 50,
     "employer_number": 50, "employer_name": 200,
     "main_insured_name": 200, "main_insured_card_number": 50,
+    "main_insured_region": 100, "main_insured_prefecture": 100,
+    "main_insured_commune": 100, "main_insured_city": 100,
+    "main_insured_quartier": 150, "main_insured_country": 100,
+    "main_insured_phone": 50, "main_insured_latitude": 50,
+    "main_insured_longitude": 50, "main_insured_location_source": 100,
     "family_id": 50, "relation": 100, "relation_code": 50,
     "eligibility_state": 50, "subscription_status": 50,
     "supplementary_status": 50, "main_insured_subscription_status": 50,
@@ -191,6 +202,17 @@ def _patient_to_dict(p) -> dict:
         "employer_name": p.employer_name,
         "main_insured_name": p.main_insured_name,
         "main_insured_card_number": p.main_insured_card_number,
+        "main_insured_address": p.main_insured_address,
+        "main_insured_region": p.main_insured_region,
+        "main_insured_prefecture": p.main_insured_prefecture,
+        "main_insured_commune": p.main_insured_commune,
+        "main_insured_city": p.main_insured_city,
+        "main_insured_quartier": p.main_insured_quartier,
+        "main_insured_country": p.main_insured_country,
+        "main_insured_phone": p.main_insured_phone,
+        "main_insured_latitude": p.main_insured_latitude,
+        "main_insured_longitude": p.main_insured_longitude,
+        "main_insured_location_source": p.main_insured_location_source,
         "family_id": p.family_id,
         "relation": p.relation,
         "relation_code": p.relation_code,
@@ -362,6 +384,26 @@ class PatientIngestHandler:
         if is_new:
             patient = Patient(amu_number=amu_number)
             db.session.add(patient)
+
+        payload = dict(payload)
+        alias_map = {
+            "main_insured_municipality": "main_insured_commune",
+            "main_insured_district": "main_insured_quartier",
+        }
+        extra_info = payload.get("extra_info") if isinstance(payload.get("extra_info"), dict) else {}
+        for source_key, target_key in alias_map.items():
+            if payload.get(target_key) in (None, "") and payload.get(source_key) not in (None, ""):
+                payload[target_key] = payload[source_key]
+            if payload.get(target_key) in (None, "") and extra_info.get(source_key) not in (None, ""):
+                payload[target_key] = extra_info[source_key]
+        for key in (
+            "main_insured_address", "main_insured_region", "main_insured_prefecture",
+            "main_insured_city", "main_insured_country", "main_insured_phone",
+            "main_insured_latitude", "main_insured_longitude",
+            "main_insured_location_source",
+        ):
+            if payload.get(key) in (None, "") and extra_info.get(key) not in (None, ""):
+                payload[key] = extra_info[key]
 
         # Map payload fields to model (with length validation)
         for field in PATIENT_FIELDS:

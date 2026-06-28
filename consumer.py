@@ -69,6 +69,15 @@ def prices_match(tarif_row, db_tarif):
     )
 
 
+def mark_published(record):
+    """Crawler imports are trusted sources and must be immediately queryable."""
+    now = datetime.utcnow()
+    if hasattr(record, "publish_status"):
+        record.publish_status = "published"
+    if hasattr(record, "published_at"):
+        record.published_at = now
+
+
 # ---------------------------------------------------------------------------
 # Subscriber notification
 # ---------------------------------------------------------------------------
@@ -145,6 +154,7 @@ def upsert_acte(details: dict):
         db.session.add(acte)
         action = "create"
 
+    mark_published(acte)
     # Handle tarifs (SCD Type 2)
     _upsert_tarifs("acte", code, details.get("tarifs", []))
     return (action, code)
@@ -192,6 +202,7 @@ def upsert_medicament(details: dict):
         db.session.add(prod)
         action = "create"
 
+    mark_published(prod)
     # Handle tarifs — medicaments have no type_prestataire
     _upsert_tarifs("medicament", code, details.get("tarifs", []))
     return (action, code)
@@ -224,10 +235,12 @@ def _upsert_tarifs(entity_type: str, entity_code: str, tarifs: list):
 
         if active and prices_match(t, active):
             # Prices unchanged — nothing to do
+            mark_published(active)
             continue
 
         if active:
             # Close old record
+            mark_published(active)
             active.date_fin = today
             logger.info(
                 f"Price changed for {entity_type} {entity_code} "
@@ -246,6 +259,7 @@ def _upsert_tarifs(entity_type: str, entity_code: str, tarifs: list):
             date_debut=today,
             date_fin=None,
         )
+        mark_published(new_tarif)
         db.session.add(new_tarif)
 
 
@@ -411,6 +425,7 @@ def upsert_pathologie(details: dict, list_item: dict = None):
         )
         db.session.add(disease)
         action = "create"
+    mark_published(disease)
     return (action, code)
 
 
@@ -493,6 +508,7 @@ def upsert_prestataire(data: dict):
         )
         db.session.add(prest)
         action = "create"
+    mark_published(prest)
     return (action, code)
 
 
@@ -602,6 +618,9 @@ _last_ald_sync = None
 # Track last patient CARDAMU DB sync
 _last_patient_cardamu_sync = None
 
+# Track last PRESTA+ RAMO Excel sync
+_last_prestaplus_ramo_sync = None
+
 
 def process_ald():
     """
@@ -639,15 +658,50 @@ def process_ald():
         return False
 
 
+def process_prestaplus_ramo():
+    """Download PRESTA+ RAMO Excel files, import them, and verify DB coverage."""
+    from prestaplus_ramo_import import import_default_prestaplus_ramo
+
+    logger.info("[prestaplus_ramo] Downloading RAMO Excel exports...")
+    result = import_default_prestaplus_ramo("all", timeout=max(Config.REQUEST_TIMEOUT, 120))
+
+    notify_map = {
+        "actes": "actes",
+        "medicaments": "produits",
+        "hospitalisation": "sejours",
+    }
+    for source_type, payload in result.items():
+        if not payload.get("success"):
+            logger.error("[prestaplus_ramo] %s failed: %s", source_type, payload.get("error"))
+            continue
+
+        verification = payload.get("verification") or {}
+        if verification.get("success"):
+            logger.info("[prestaplus_ramo] %s imported and verified: %s", source_type, verification)
+        else:
+            logger.warning("[prestaplus_ramo] %s imported with verification warnings: %s", source_type, verification)
+
+        _notify_change(notify_map.get(source_type, source_type), "update", "prestaplus-ramo-batch")
+
+    return result
+
+
 def run_consumer():
     """Main consumer loop."""
-    global _last_icd_sync, _last_ald_sync, _last_patient_cardamu_sync
+    global _last_icd_sync, _last_ald_sync, _last_patient_cardamu_sync, _last_prestaplus_ramo_sync
     app = create_app()
     interval = Config.CONSUMER_INTERVAL_SECONDS
     batch_size = Config.CONSUMER_BATCH_SIZE
     modules = ["actes", "medicaments", "pathologies"]
 
-    logger.info(f"Consumer starting: interval={interval}s, batch={batch_size}, modules={modules}")
+    logger.info(
+        "Consumer starting: interval=%ss, batch=%s, modules=%s, ramo_enabled=%s, ramo_interval=%sh",
+        interval,
+        batch_size,
+        modules,
+        Config.PRESTAPLUS_RAMO_SYNC_ENABLED,
+        Config.PRESTAPLUS_RAMO_SYNC_INTERVAL_HOURS,
+    )
 
     with app.app_context():
         while True:
@@ -665,9 +719,27 @@ def run_consumer():
                 logger.exception("Unexpected error processing prestataires")
 
             # ICD: run once per day (not every cycle)
-            global _last_icd_sync, _last_ald_sync, _last_patient_cardamu_sync
+            global _last_icd_sync, _last_ald_sync, _last_patient_cardamu_sync, _last_prestaplus_ramo_sync
             from datetime import datetime, timedelta
             now = datetime.utcnow()
+
+            if Config.PRESTAPLUS_RAMO_SYNC_ENABLED:
+                if _last_prestaplus_ramo_sync is None and not Config.PRESTAPLUS_RAMO_SYNC_ON_START:
+                    _last_prestaplus_ramo_sync = now
+                should_sync_ramo = (
+                    (_last_prestaplus_ramo_sync is None and Config.PRESTAPLUS_RAMO_SYNC_ON_START)
+                    or (
+                        _last_prestaplus_ramo_sync is not None
+                        and (now - _last_prestaplus_ramo_sync) > timedelta(hours=Config.PRESTAPLUS_RAMO_SYNC_INTERVAL_HOURS)
+                    )
+                )
+                if should_sync_ramo:
+                    try:
+                        process_prestaplus_ramo()
+                        _last_prestaplus_ramo_sync = now
+                    except Exception:
+                        logger.exception("Unexpected error processing PRESTA+ RAMO Excel exports")
+
             if _last_icd_sync is None or (now - _last_icd_sync) > timedelta(hours=Config.ICD_SYNC_INTERVAL_HOURS):
                 try:
                     process_icd("both")

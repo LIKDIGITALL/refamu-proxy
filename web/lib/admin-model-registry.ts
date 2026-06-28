@@ -13,7 +13,7 @@ export interface FormFieldDef {
   label: string;
   type: 'text' | 'number' | 'select' | 'searchable-select' | 'textarea' | 'boolean' | 'json';
   required?: boolean;
-  options?: string[];
+  options?: (string | { value: string; label: string })[];
   /** API endpoint returning string[] for dynamic options (searchable-select) */
   optionsEndpoint?: string;
 }
@@ -176,7 +176,18 @@ export const MODEL_REGISTRY: Record<string, ModelConfig> = {
       { key: 'name', label: 'Raison sociale', type: 'text', required: true },
       { key: 'type', label: 'Type prestataire', type: 'searchable-select', optionsEndpoint: '/api/v2/db/prestataires/types' },
       { key: 'sector', label: 'Secteur d\'exercice', type: 'searchable-select', optionsEndpoint: '/api/v2/db/prestataires/secteurs' },
-      { key: 'level', label: 'Niveau de prestation', type: 'searchable-select', optionsEndpoint: '/api/v2/db/types-prestataire' },
+      {
+        key: 'level',
+        label: 'Niveau de prestation',
+        type: 'searchable-select',
+        options: [
+          { value: '0', label: 'Point de vente' },
+          { value: '1', label: 'Niveau 1' },
+          { value: '2', label: 'Niveau 2' },
+          { value: '3', label: 'Niveau 3' },
+          { value: '4', label: 'Niveau 4' },
+        ],
+      },
       { key: 'medical_region', label: 'Région sanitaire', type: 'searchable-select', optionsEndpoint: '/api/v2/db/prestataires/regions' },
       { key: 'medical_district', label: 'District sanitaire', type: 'searchable-select', optionsEndpoint: '/api/v2/db/prestataires/districts' },
       { key: 'status', label: 'Statut', type: 'searchable-select', optionsEndpoint: '/api/v2/db/prestataires/statuts' },

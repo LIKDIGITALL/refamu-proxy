@@ -55,6 +55,10 @@ class PatientIngestConfig:
     BRIDGE_EXCHANGE = os.getenv("BRIDGE_EXCHANGE", "siamu.bridge")
     BRIDGE_ENABLED = os.getenv("BRIDGE_ENABLED", "true").lower() in ("true", "1", "yes")
 
+    # ---- SIAMU refdata exchange for clients that consume siamu_patients ----
+    SIAMU_REFDATA_EXCHANGE = os.getenv("SIAMU_REFDATA_EXCHANGE", "siamu.refdata.events")
+    SIAMU_REFDATA_ENABLED = os.getenv("SIAMU_REFDATA_ENABLED", "true").lower() in ("true", "1", "yes")
+
     # ---- Database ----
     DATABASE_URL = os.getenv(
         "DATABASE_URL",

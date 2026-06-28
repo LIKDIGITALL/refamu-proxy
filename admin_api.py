@@ -745,6 +745,158 @@ def _safe_set(item, field, value):
 _admin_logger = logging.getLogger(__name__)
 
 
+SIAMU_REFDATA_EXCHANGE = os.getenv("SIAMU_REFDATA_EXCHANGE", "siamu.refdata.events")
+SIAMU_REFDATA_ENABLED = os.getenv("SIAMU_REFDATA_ENABLED", "true").lower() == "true"
+
+SIAMU_REFDATA_MODELS = {
+    "actes": "siamu.medical.act",
+    "produits": "siamu.medical.product",
+    "sejours": "siamu.medical.admission.act",
+    "prestataires": "siamu.medical.provider",
+    "prescripteurs": "siamu.medical.prescriber",
+    "diseases": "siamu.disease.base",
+    "ald": "siamu.ald.ref",
+}
+
+
+def _acte_with_prices_to_dict(acte):
+    data = _acte_to_dict(acte)
+    data.update(
+        {
+            "name": acte.code or "",
+            "code": acte.code or "",
+            "label": acte.libelle or "",
+            "description": acte.extra_info or "",
+            "chapter": acte.chapitre or "",
+            "prices": [
+                _tarif_to_dict(t)
+                for t in Tarif.query.filter_by(
+                    entity_type="acte",
+                    entity_code=acte.code,
+                    date_fin=None,
+                ).all()
+            ],
+        }
+    )
+    return data
+
+
+def _product_with_prices_to_dict(product):
+    data = _produit_to_dict(product)
+    data.update(
+        {
+            "name": product.code or "",
+            "code": product.code or "",
+            "code_cip": product.code or "",
+            "label": product.nom_commercial or product.dci or "",
+            "description": product.extra_info or "",
+            "prices": [
+                _tarif_to_dict(t)
+                for t in Tarif.query.filter_by(
+                    entity_type="medicament",
+                    entity_code=product.code,
+                    date_fin=None,
+                ).all()
+            ],
+        }
+    )
+    return data
+
+
+def _resolve_siamu_refdata_payload(entity_type, record_id, record_data=None):
+    if entity_type == "tarifs":
+        entity = (record_data or {}).get("entity_type")
+        entity_code = (record_data or {}).get("entity_code")
+        if entity == "acte" and entity_code:
+            acte = ActeMedical.query.filter_by(code=entity_code).first()
+            if acte:
+                return "siamu.medical.act", acte.id, _acte_with_prices_to_dict(acte)
+        if entity == "medicament" and entity_code:
+            product = ProduitPharmaceutique.query.filter_by(code=entity_code).first()
+            if product:
+                return "siamu.medical.product", product.id, _product_with_prices_to_dict(product)
+        return None, None, None
+
+    if entity_type == "actes":
+        acte = db.session.get(ActeMedical, record_id)
+        if acte:
+            return "siamu.medical.act", acte.id, _acte_with_prices_to_dict(acte)
+    elif entity_type == "produits":
+        product = db.session.get(ProduitPharmaceutique, record_id)
+        if product:
+            return "siamu.medical.product", product.id, _product_with_prices_to_dict(product)
+
+    model = SIAMU_REFDATA_MODELS.get(entity_type)
+    if not model or not record_data:
+        return None, None, None
+    return model, record_id, record_data
+
+
+def _publish_siamu_refdata_event(action, entity_type, record_id, record_data=None):
+    """Publish RefAMU changes in the message format consumed by siamu_consumer_service."""
+    if not SIAMU_REFDATA_ENABLED:
+        return
+    if action not in ("create", "update", "publish", "change"):
+        return
+
+    model, resolved_id, payload = _resolve_siamu_refdata_payload(
+        entity_type, record_id, record_data
+    )
+    if not model or not payload:
+        return
+
+    try:
+        import requests as http_requests
+
+        publisher_url = os.getenv("PUBLISHER_URL", "http://localhost:8080")
+        api_key = os.getenv("API_KEY", "")
+        routing_entity = model.replace(".", "_")
+        message = {
+            "exchange": SIAMU_REFDATA_EXCHANGE,
+            "routing_key": f"refdata.{routing_entity}.{action}",
+            "event_type": "refdata_sync",
+            "model": model,
+            "method": "write",
+            "record_id": resolved_id,
+            "source": "refamu",
+            "source_entity": entity_type,
+            "source_action": action,
+            "timestamp": datetime.utcnow().isoformat() + "Z",
+            "data": payload,
+        }
+        resp = http_requests.post(
+            f"{publisher_url}/publish/topic",
+            json=message,
+            headers={"X-API-Key": api_key},
+            timeout=10,
+        )
+        if resp.status_code == 200:
+            _admin_logger.info(
+                "SIAMU refdata event published: %s.%s id=%s -> %s",
+                entity_type,
+                action,
+                resolved_id,
+                SIAMU_REFDATA_EXCHANGE,
+            )
+        else:
+            _admin_logger.warning(
+                "SIAMU refdata publish failed: %s.%s id=%s status=%s body=%s",
+                entity_type,
+                action,
+                resolved_id,
+                resp.status_code,
+                resp.text[:300],
+            )
+    except Exception as e:
+        _admin_logger.warning(
+            "SIAMU refdata publish error for %s.%s id=%s: %s",
+            entity_type,
+            action,
+            record_id,
+            e,
+        )
+
+
 def _notify_subscribers(action, entity_type, record_id, record_data=None):
     """Send a data change notification to all subscribed clients via the publisher service."""
     try:
@@ -777,6 +929,7 @@ def _notify_subscribers(action, entity_type, record_id, record_data=None):
 
     # Also publish to bridge for entities that have bridge_entity_type configured
     _admin_logger.info(f"_notify_subscribers called: action={action}, entity_type={entity_type}, record_id={record_id}")
+    _publish_siamu_refdata_event(action, entity_type, record_id, record_data)
     _publish_bridge_if_applicable(action, entity_type, record_id, record_data)
 
 
@@ -2414,6 +2567,52 @@ def import_sejours_endpoint():
         _log_audit("update", "sejours", 0, result)
         return _resp(data=result, message=f"{result['imported']} séjours importés")
     except Exception as e:
+        return _resp(error=str(e), code=500)
+
+
+@admin_bp.route("/update/import-prestaplus-ramo", methods=["POST"])
+@jwt_or_api_key_required
+@role_required("admin")
+def import_prestaplus_ramo_endpoint():
+    """
+    Import RAMO referentials from PRESTA+ Excel exports.
+
+    Body:
+    {
+        "type": "actes" | "hospitalisation" | "medicaments" | "all",
+        "url": "https://prestaplus.inam.tg/Control/exportExcel.php?type=actes"  // optional
+    }
+    """
+    from prestaplus_ramo_import import (
+        import_default_prestaplus_ramo,
+        import_prestaplus_ramo,
+        infer_prestaplus_type,
+    )
+
+    data = request.get_json(silent=True) or {}
+    source_type = str(data.get("type") or "all").strip().lower()
+    url = str(data.get("url") or "").strip()
+
+    try:
+        if url:
+            detected_type = infer_prestaplus_type(url, None if source_type == "all" else source_type)
+            result = {
+                detected_type: import_prestaplus_ramo(
+                    url,
+                    detected_type,
+                    user_id=g.current_user.id,
+                    log_audit=_log_audit,
+                )
+            }
+        else:
+            result = import_default_prestaplus_ramo(
+                source_type,
+                user_id=g.current_user.id,
+                log_audit=_log_audit,
+            )
+        return _resp(data=result, message="Import PRESTA+ RAMO terminé")
+    except Exception as e:
+        db.session.rollback()
         return _resp(error=str(e), code=500)
 
 

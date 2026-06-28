@@ -560,6 +560,17 @@ export async function adminImportPrescripteurs(): Promise<Record<string, unknown
   return res.data.data;
 }
 
+export async function adminImportPrestaplusRamo(
+  type: 'actes' | 'hospitalisation' | 'medicaments' | 'all',
+  url?: string
+): Promise<Record<string, unknown>> {
+  const res = await adminApi.post<ApiResponse<Record<string, unknown>>>(
+    '/api/v2/admin/update/import-prestaplus-ramo',
+    { type, ...(url ? { url } : {}) }
+  );
+  return res.data.data;
+}
+
 export async function adminImportTns(
   type: string
 ): Promise<Record<string, unknown>> {

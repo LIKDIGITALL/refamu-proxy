@@ -304,6 +304,17 @@ class Patient(db.Model):
     # Assure principal (pour les ayants droit)
     main_insured_name = db.Column(db.String(300))
     main_insured_card_number = db.Column(db.String(50))
+    main_insured_address = db.Column(db.Text)
+    main_insured_region = db.Column(db.String(100), index=True)
+    main_insured_prefecture = db.Column(db.String(100), index=True)
+    main_insured_commune = db.Column(db.String(100), index=True)
+    main_insured_city = db.Column(db.String(100))
+    main_insured_quartier = db.Column(db.String(150))
+    main_insured_country = db.Column(db.String(100), default="TOGO")
+    main_insured_phone = db.Column(db.String(50))
+    main_insured_latitude = db.Column(db.String(50))
+    main_insured_longitude = db.Column(db.String(50))
+    main_insured_location_source = db.Column(db.String(100))
 
     # Famille
     family_id = db.Column(db.Integer, nullable=True)
