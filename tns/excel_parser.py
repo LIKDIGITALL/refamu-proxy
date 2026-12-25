@@ -247,7 +247,7 @@ class ExcelParser:
 
         Exemples:
         - "Cabine climatisée avec 1 lit" → type_commodite='ac', bed_min=1, bed_max=1
-        - "chambre ventilée avec 2 lits" → type_commodite='fan', bed_min=1, bed_max=2
+        - "chambre ventilée avec 2 lits" → type_commodite='fan', bed_min=2, bed_max=2
         - "Salle commune 3 à 6 lits" → type_commodite='common', bed_min=3, bed_max=6
         - "Salle commune 7 à 9 lits" → type_commodite='common', bed_min=7, bed_max=9
         - "Salle d'observation" → type_commodite='observation', bed_min=None, bed_max=None
@@ -291,7 +291,7 @@ class ExcelParser:
             match_single = re.search(r'(\d+)\s*lit', salle_lower)
             if match_single:
                 n = int(match_single.group(1))
-                bed_min = 1
+                bed_min = n
                 bed_max = n
 
         return {

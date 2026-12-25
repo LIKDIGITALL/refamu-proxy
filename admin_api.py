@@ -37,32 +37,25 @@ admin_bp = Blueprint("admin_api", __name__, url_prefix="/api/v2/admin")
 
 
 def resolve_provider_care_level(type_prestataire=None, niveau_soins=None):
+    from price_dimension_utils import resolve_provider_type_default_level
+
     explicit = str(niveau_soins or "").strip()
     type_name = str(type_prestataire or "").strip()
+    type_default_level = resolve_provider_type_default_level(type_name)
     if explicit:
         return {
             "level": explicit,
             "ref_level_reference": explicit,
             "ref_level_name": type_name,
             "current_level_name": explicit,
+            "provider_type_default_level_reference": type_default_level,
         }
-    if type_name:
-        tp = TypePrestataire.query.filter(
-            func.upper(TypePrestataire.nom) == type_name.upper()
-        ).first()
-        if tp:
-            level = str(tp.niveau_soins)
-            return {
-                "level": level,
-                "ref_level_reference": level,
-                "ref_level_name": tp.nom,
-                "current_level_name": level,
-            }
     return {
         "level": "",
         "ref_level_reference": "",
         "ref_level_name": type_name,
         "current_level_name": "",
+        "provider_type_default_level_reference": type_default_level,
     }
 
 
@@ -145,36 +138,27 @@ def _tarif_to_dict(t):
     }
 
 
-def _resolve_level(type_prestataire_name):
-    """Resolve type_prestataire name → (level_name, niveau_soins).
-
-    Returns:
-        (level_name, niveau_soins) where:
-        - level_name = type prestataire name (CHU, CLINIQUE, etc.)
-        - niveau_soins = numeric level (1, 2, 3, etc.)
-    """
-    if not type_prestataire_name:
-        return "", ""
-    tp = TypePrestataire.query.filter(
-        func.upper(TypePrestataire.nom) == type_prestataire_name.upper().strip()
-    ).first()
-    if tp:
-        return type_prestataire_name, tp.niveau_soins
-    return type_prestataire_name, type_prestataire_name
-
-
 def _sejour_to_dict(s):
     from db_api import _parse_room_beds
+    from hospitalisation_room_types import client_room_type, normalize_type_commodite
     from price_dimension_utils import resolve_price_dimensions
-    room_min, room_max = _parse_room_beds(s.salle_hospitalisation)
+    parsed_room_min, parsed_room_max = _parse_room_beds(s.salle_hospitalisation)
+    room_min = s.room_min if s.room_min is not None else parsed_room_min
+    room_max = s.room_max if s.room_max is not None else parsed_room_max
     dims = resolve_price_dimensions(s.type_prestataire)
+    type_commodite = normalize_type_commodite(s.type_commodite, s.salle_hospitalisation)
     return {
         "id": s.id,
         **dims,
+        "type_commodite": type_commodite,
         "room_type": s.salle_hospitalisation or "",
+        "room_type_code": client_room_type(type_commodite, s.salle_hospitalisation),
         "room_name": s.salle_hospitalisation or "",
+        "salle_hospitalisation": s.salle_hospitalisation or "",
         "room_min": room_min,
         "room_max": room_max,
+        "bed_min": room_min,
+        "bed_max": room_max,
         "duration_name": s.libelle_duree_sejour or "",
         "duration_min": s.jour_debut or 0,
         "duration_max": s.jour_fin if s.jour_fin is not None else -1,
@@ -198,6 +182,9 @@ def _prestataire_to_dict(p):
         "ref_level_reference": level_info["ref_level_reference"],
         "ref_level_name": level_info["ref_level_name"],
         "current_level_name": level_info["current_level_name"],
+        "provider_type_default_level_reference": level_info[
+            "provider_type_default_level_reference"
+        ],
         "medical_region": p.region, "medical_district": p.district_sanitaire,
         "status": p.statut, "active": p.actif,
         "can_do_polyvalent_rea": p.can_do_polyvalent_rea,
@@ -481,6 +468,19 @@ def _tns_hospi_on_update(item):
     _tns_hospi_save_price(item, data)
 
 
+def _sejour_apply_room_dimensions(item):
+    from hospitalisation_room_types import normalize_type_commodite, parse_room_capacity
+
+    room_min, room_max = parse_room_capacity(item.salle_hospitalisation)
+    item.room_min = room_min
+    item.room_max = room_max
+    if not item.type_commodite:
+        item.type_commodite = normalize_type_commodite(
+            None,
+            item.salle_hospitalisation,
+        )
+
+
 # ---------------------------------------------------------------------------
 # Model registry
 # ---------------------------------------------------------------------------
@@ -526,13 +526,20 @@ MODEL_REGISTRY = {
         "field_map": {
             "provider_type": "type_prestataire",
             "type_prestataire": "type_prestataire",
-            "room_type": "salle_hospitalisation",
+            "type_commodite": "type_commodite",
+            "room_name": "salle_hospitalisation",
+            "room_min": "room_min",
+            "room_max": "room_max",
+            "bed_min": "room_min",
+            "bed_max": "room_max",
             "duration_name": "libelle_duree_sejour", "duration_min": "jour_debut",
             "duration_max": "jour_fin", "base_price": "base_remboursement",
             "rate": "taux_prise_en_charge",
         },
-        "search_fields": ["type_prestataire", "salle_hospitalisation"],
+        "search_fields": ["type_prestataire", "salle_hospitalisation", "type_commodite"],
         "to_dict": _sejour_to_dict,
+        "on_create": _sejour_apply_room_dimensions,
+        "on_update": _sejour_apply_room_dimensions,
     },
     "prestataires": {
         "model": Prestataire,
@@ -1541,6 +1548,8 @@ def _persist_external_admission_request(payload, consumer_data):
     result = {"stored": True, "targets": []}
     now = datetime.utcnow()
 
+    from hospitalisation_room_types import normalize_type_commodite, parse_room_capacity
+
     for item in items:
         if not item.get("is_modified", True):
             continue
@@ -1555,10 +1564,30 @@ def _persist_external_admission_request(payload, consumer_data):
             legacy_level = str(item.get("level_reference") or "").strip()
             if legacy_level and not legacy_level.isdigit():
                 type_prestataire = legacy_level
-        room_type = str(item.get("room_type") or "").strip()
+        room_name = str(
+            item.get("room_name")
+            or item.get("salle_hospitalisation")
+            or ""
+        ).strip()
+        raw_room_type = str(
+            item.get("type_commodite")
+            or item.get("room_type")
+            or ""
+        ).strip()
+        if raw_room_type and not room_name and not normalize_type_commodite(raw_room_type):
+            room_name = raw_room_type
+            raw_room_type = ""
+        type_commodite = normalize_type_commodite(raw_room_type, room_name)
+        parsed_room_min, parsed_room_max = parse_room_capacity(room_name)
+        room_min = _to_int(item.get("room_min"))
+        if room_min is None:
+            room_min = _to_int(item.get("bed_min"))
+        room_max = _to_int(item.get("room_max"))
+        if room_max is None:
+            room_max = _to_int(item.get("bed_max"))
         duration_name = str(item.get("duration_name") or "").strip()
 
-        if not (type_prestataire and room_type and duration_name):
+        if not (type_prestataire and room_name and duration_name):
             result["targets"].append({
                 "stored": False,
                 "reason": "missing_composite_key",
@@ -1568,7 +1597,7 @@ def _persist_external_admission_request(payload, consumer_data):
 
         sejour = SejourHospitalier.query.filter_by(
             type_prestataire=type_prestataire,
-            salle_hospitalisation=room_type,
+            salle_hospitalisation=room_name,
             libelle_duree_sejour=duration_name,
         ).first()
 
@@ -1582,13 +1611,13 @@ def _persist_external_admission_request(payload, consumer_data):
                     "stored": True,
                     "action": "delete",
                     "id": sejour_id,
-                    "key": [type_prestataire, room_type, duration_name],
+                    "key": [type_prestataire, room_name, duration_name],
                 })
             else:
                 result["targets"].append({
                     "stored": False,
                     "reason": "not_found_for_delete",
-                    "key": [type_prestataire, room_type, duration_name],
+                    "key": [type_prestataire, room_name, duration_name],
                 })
             continue
 
@@ -1596,11 +1625,14 @@ def _persist_external_admission_request(payload, consumer_data):
         if not sejour:
             sejour = SejourHospitalier(
                 type_prestataire=type_prestataire,
-                salle_hospitalisation=room_type,
+                salle_hospitalisation=room_name,
                 libelle_duree_sejour=duration_name,
             )
             db.session.add(sejour)
 
+        sejour.type_commodite = type_commodite or sejour.type_commodite
+        sejour.room_min = room_min if room_min is not None else parsed_room_min
+        sejour.room_max = room_max if room_max is not None else parsed_room_max
         sejour.jour_debut = _to_int(item.get("duration_min")) or 0
         duration_max = _to_int(item.get("duration_max"))
         sejour.jour_fin = duration_max if duration_max not in (None, 0) else None
@@ -1616,7 +1648,7 @@ def _persist_external_admission_request(payload, consumer_data):
             "stored": True,
             "action": upsert_action,
             "id": sejour.id,
-            "key": [type_prestataire, room_type, duration_name],
+            "key": [type_prestataire, room_name, duration_name],
         })
 
     db.session.commit()

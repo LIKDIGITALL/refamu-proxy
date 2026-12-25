@@ -263,7 +263,7 @@ function PrestaDetailModal({
                 <p className="text-sm text-gray-900">{prestataire.sector || '—'}</p>
               </div>
               <div>
-                <p className="text-xs text-gray-500 uppercase font-medium">Niveau de prestation</p>
+                <p className="text-xs text-gray-500 uppercase font-medium">Niveau prestataire</p>
                 <p className="text-sm text-gray-900">{prestataire.level || '—'}</p>
               </div>
               {prestataire.can_do_polyvalent_rea && (
@@ -546,12 +546,12 @@ function PrestatairesPageContent() {
 
               {niveaux.length > 0 && (
                 <select
-                  title="Filtrer par niveau"
+                  title="Filtrer par niveau prestataire"
                   value={niveau}
                   onChange={(e) => { setNiveau(e.target.value); setPage(1); }}
                   className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-cnss-500 bg-white"
                 >
-                  <option value="">Tous les niveaux</option>
+                  <option value="">Tous les niveaux prestataire</option>
                   {niveaux.map((n) => (
                     <option key={n} value={n}>{n}</option>
                   ))}

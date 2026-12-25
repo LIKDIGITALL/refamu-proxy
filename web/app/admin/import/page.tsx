@@ -7,11 +7,11 @@ import {
   Loader2, Download, Eye, RotateCcw, Ban, Key, CheckCircle2, XCircle,
   ChevronDown, RefreshCw, Plus, Trash2, PenLine,
 } from 'lucide-react';
-import { MODEL_REGISTRY, type ModelConfig } from '@/lib/admin-model-registry';
+import { MODEL_REGISTRY } from '@/lib/admin-model-registry';
 import {
   adminImportUpload, adminImportStart, adminImportStatus,
   adminImportCancel, getImportProgressUrl,
-  type ImportUploadResult, type ImportProgressEvent, type ImportModelField,
+  type ImportUploadResult, type ImportProgressEvent,
 } from '@/lib/admin-api';
 
 // ---------------------------------------------------------------------------
@@ -359,6 +359,8 @@ function StepMapping({
   for (const f of uploadResult.model_fields) {
     fieldLabelMap[f.key] = f.label;
   }
+  const selectedStaticFieldConfig = modelConfig?.formFields.find((field) => field.key === newStaticField);
+  const selectedStaticOptions = selectedStaticFieldConfig?.options || [];
 
   return (
     <div className="space-y-4">
@@ -494,14 +496,31 @@ function StepMapping({
             </div>
             <div className="flex-1">
               <label className="block text-xs text-gray-500 mb-1">Valeur</label>
-              <input
-                type="text"
-                value={newStaticValue}
-                onChange={e => setNewStaticValue(e.target.value)}
-                placeholder="Valeur pour toutes les lignes"
-                className="w-full border border-gray-300 rounded-md px-2 py-1.5 text-sm"
-                onKeyDown={e => { if (e.key === 'Enter') addStaticValue(); }}
-              />
+              {selectedStaticOptions.length > 0 ? (
+                <select
+                  value={newStaticValue}
+                  onChange={e => setNewStaticValue(e.target.value)}
+                  className="w-full border border-gray-300 rounded-md px-2 py-1.5 text-sm"
+                >
+                  <option value="">— Choisir —</option>
+                  {selectedStaticOptions.map((option) => {
+                    const value = typeof option === 'string' ? option : option.value;
+                    const label = typeof option === 'string' ? option : option.label;
+                    return (
+                      <option key={value} value={value}>{label}</option>
+                    );
+                  })}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={newStaticValue}
+                  onChange={e => setNewStaticValue(e.target.value)}
+                  placeholder="Valeur pour toutes les lignes"
+                  className="w-full border border-gray-300 rounded-md px-2 py-1.5 text-sm"
+                  onKeyDown={e => { if (e.key === 'Enter') addStaticValue(); }}
+                />
+              )}
             </div>
             <button
               type="button"

@@ -575,7 +575,7 @@ function HospitalisationSimulator() {
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Type de commodite</label>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Type de chambre</label>
               <select
                 value={typeCommodite}
                 onChange={(e) => setTypeCommodite(e.target.value)}

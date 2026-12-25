@@ -52,11 +52,14 @@ def _cleanup_old_jobs():
 # ---------------------------------------------------------------------------
 
 def _normalize_import_dimensions(mapped: Dict[str, Any], model_slug: str) -> Dict[str, Any]:
-    """Map spreadsheet 2D columns to DB storage (type_prestataire + care level)."""
+    """Map spreadsheet 2D columns to provider type plus explicit tariff level."""
     if model_slug not in ("tarifs", "sejours"):
         return mapped
 
-    from price_dimension_utils import resolve_price_dimensions
+    from price_dimension_utils import (
+        is_care_level_reference,
+        resolve_price_dimensions,
+    )
 
     provider_type = str(
         mapped.get("provider_type")
@@ -69,7 +72,7 @@ def _normalize_import_dimensions(mapped: Dict[str, Any], model_slug: str) -> Dic
         or mapped.get("level")
         or ""
     ).strip()
-    if not provider_type and level_ref and not level_ref.isdigit():
+    if not provider_type and level_ref and not is_care_level_reference(level_ref):
         provider_type = level_ref
         level_ref = ""
 
@@ -79,6 +82,49 @@ def _normalize_import_dimensions(mapped: Dict[str, Any], model_slug: str) -> Dic
         mapped["type_prestataire"] = dims["provider_type"]
     if dims.get("level_reference"):
         mapped["level_reference"] = dims["level_reference"]
+    else:
+        mapped.pop("level_reference", None)
+
+    if model_slug == "sejours":
+        from hospitalisation_room_types import normalize_type_commodite, parse_room_capacity
+
+        room_name = str(
+            mapped.get("room_name")
+            or mapped.get("salle_hospitalisation")
+            or ""
+        ).strip()
+        room_type = str(
+            mapped.get("type_commodite")
+            or mapped.get("room_type")
+            or ""
+        ).strip()
+        if room_type and not room_name and not normalize_type_commodite(room_type):
+            room_name = room_type
+            room_type = ""
+        if room_name:
+            mapped["room_name"] = room_name
+            mapped["salle_hospitalisation"] = room_name
+        type_commodite = normalize_type_commodite(room_type, room_name)
+        if type_commodite:
+            mapped["type_commodite"] = type_commodite
+        parsed_room_min, parsed_room_max = parse_room_capacity(room_name)
+
+        def _to_int_or_none(value):
+            if value in (None, ""):
+                return None
+            try:
+                return int(float(value))
+            except (TypeError, ValueError):
+                return None
+
+        room_min = _to_int_or_none(mapped.get("room_min"))
+        if room_min is None:
+            room_min = _to_int_or_none(mapped.get("bed_min"))
+        room_max = _to_int_or_none(mapped.get("room_max"))
+        if room_max is None:
+            room_max = _to_int_or_none(mapped.get("bed_max"))
+        mapped["room_min"] = room_min if room_min is not None else parsed_room_min
+        mapped["room_max"] = room_max if room_max is not None else parsed_room_max
     return mapped
 
 
@@ -147,8 +193,14 @@ FIELD_LABEL_MAP: Dict[str, Dict[str, str]] = {
     "sejours": {
         "type prestataire": "provider_type", "type_prestataire": "provider_type",
         "niveau soins": "level_reference", "niveau_soins": "level_reference",
-        "salle hospitalisation": "room_type", "salle_hospitalisation": "room_type",
-        "salle": "room_type",
+        "type commodite": "type_commodite", "type_commodite": "type_commodite",
+        "type chambre": "type_commodite", "room_type": "type_commodite",
+        "salle hospitalisation": "room_name", "salle_hospitalisation": "room_name",
+        "salle": "room_name", "chambre": "room_name", "room_name": "room_name",
+        "room min": "room_min", "room_min": "room_min",
+        "room max": "room_max", "room_max": "room_max",
+        "bed_min": "bed_min", "bed_max": "bed_max",
+        "lits min": "room_min", "lits max": "room_max",
         "libelle duree sejour": "duration_name", "libelle_duree_sejour": "duration_name",
         "duree": "duration_name", "durée": "duration_name",
         "jour debut": "duration_min", "jour_debut": "duration_min",

@@ -110,7 +110,7 @@ export default function ActeDetailModal({ code, acte: initialActe, onClose }: Pr
                           <tr key={t.id} className={i % 2 === 0 ? 'bg-white' : 'bg-gray-50'}>
                             <td className="px-3 py-2">
                               <span className={`inline-block px-2 py-0.5 rounded text-xs font-medium ${tarifColors[i % tarifColors.length]}`}>
-                                {t.level_reference || 'Standard'}
+                                {t.provider_type || t.type_prestataire || t.level_reference || 'Standard'}
                               </span>
                             </td>
                             <td className="px-3 py-2 text-right font-medium">{formatAmount(t.base_price)}</td>

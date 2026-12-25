@@ -76,6 +76,12 @@ const salleConfig: Record<string, { label: string; icon: typeof BedDouble; color
     color: 'bg-red-50 border-red-200',
     tabColor: 'border-red-500 text-red-700',
   },
+  'LA REA POLYVALENTE DU CHU SO': {
+    label: 'Réanimation polyvalente',
+    icon: HeartPulse,
+    color: 'bg-rose-50 border-rose-200',
+    tabColor: 'border-rose-500 text-rose-700',
+  },
 };
 
 /* ------------------------------------------------------------------ */
@@ -99,13 +105,21 @@ function groupBySalle(
   sejours: SejourHospitalier[],
   activeSalle: string
 ): SalleGroup | null {
-  const filtered = sejours.filter((s) => s.room_type === activeSalle);
+  const filtered = sejours.filter((s) => {
+    const roomName = s.room_name || s.salle_hospitalisation || s.room_type;
+    return roomName === activeSalle;
+  });
   if (filtered.length === 0) return null;
 
   // Collect unique providers
   const providerSet = new Set<string>();
   for (const s of filtered) {
-    providerSet.add(s.level_reference);
+    const providerType = s.provider_type || '';
+    const levelRef = s.level_reference || '';
+    const providerLabel = providerType && levelRef && providerType !== levelRef
+      ? `${providerType} · N${levelRef}`
+      : providerType || levelRef || '-';
+    providerSet.add(providerLabel);
   }
   const providers = [...providerSet].sort();
 
@@ -131,7 +145,12 @@ function groupBySalle(
         tarifs: {},
       });
     }
-    periodMap.get(key)!.tarifs[s.level_reference] = s.base_price;
+    const providerType = s.provider_type || '';
+    const levelRef = s.level_reference || '';
+    const providerLabel = providerType && levelRef && providerType !== levelRef
+      ? `${providerType} · N${levelRef}`
+      : providerType || levelRef || '-';
+    periodMap.get(key)!.tarifs[providerLabel] = s.base_price;
   }
 
   const periods = [...periodMap.values()].sort((a, b) => a.jourDebut - b.jourDebut);
@@ -180,7 +199,7 @@ export default function SejoursPage() {
   // Filter by global prestataire if set
   const filteredSejours = useMemo(
     () => globalPrestataire
-      ? allSejours.filter((s) => s.level_reference === globalPrestataire)
+      ? allSejours.filter((s) => s.provider_type === globalPrestataire)
       : allSejours,
     [allSejours, globalPrestataire]
   );

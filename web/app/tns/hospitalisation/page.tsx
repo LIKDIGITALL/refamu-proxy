@@ -38,7 +38,7 @@ interface TarifItem {
 // Commodity config
 // ---------------------------------------------------------------------------
 
-const COMMODITE_ORDER = ['ac', 'fan', 'common', 'observation', 'reanimation'] as const;
+const COMMODITE_ORDER = ['ac', 'fan', 'common', 'observation', 'reanimation', 'rea'] as const;
 
 const COMMODITE_CONFIG: Record<
   string,
@@ -97,7 +97,21 @@ const COMMODITE_CONFIG: Record<
     activeBorder: 'border-red-600',
     badgeBg: 'bg-red-100 text-red-800',
   },
+  rea: {
+    label: 'Reanimation polyvalente',
+    Icon: Heart,
+    textColor: 'text-rose-600',
+    bgColor: 'bg-rose-50',
+    borderColor: 'border-rose-200',
+    activeBorder: 'border-rose-600',
+    badgeBg: 'bg-rose-100 text-rose-800',
+  },
 };
+
+function commoditeSortIndex(code: string): number {
+  const index = COMMODITE_ORDER.indexOf(code as (typeof COMMODITE_ORDER)[number]);
+  return index === -1 ? COMMODITE_ORDER.length : index;
+}
 
 function getCommoditeLabel(code: string): string {
   return COMMODITE_CONFIG[code]?.label || code || '-';
@@ -126,9 +140,7 @@ export default function TnsHospitalisationPage() {
         if (d.items.length > 0) {
           const codes = [...new Set(d.items.map((i) => i.type_commodite))];
           const sorted = codes.sort(
-            (a, b) =>
-              COMMODITE_ORDER.indexOf(a as (typeof COMMODITE_ORDER)[number]) -
-              COMMODITE_ORDER.indexOf(b as (typeof COMMODITE_ORDER)[number]),
+            (a, b) => commoditeSortIndex(a) - commoditeSortIndex(b),
           );
           setActiveCommoditeTab(sorted[0] || '');
         }
@@ -164,9 +176,7 @@ export default function TnsHospitalisationPage() {
     if (!tarifs) return [];
     const codes = [...new Set(tarifs.items.map((i) => i.type_commodite))];
     return codes.sort(
-      (a, b) =>
-        COMMODITE_ORDER.indexOf(a as (typeof COMMODITE_ORDER)[number]) -
-        COMMODITE_ORDER.indexOf(b as (typeof COMMODITE_ORDER)[number]),
+      (a, b) => commoditeSortIndex(a) - commoditeSortIndex(b),
     );
   }, [tarifs]);
 

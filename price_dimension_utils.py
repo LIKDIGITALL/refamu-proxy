@@ -26,20 +26,41 @@ def lookup_type_prestataire(type_name):
     ).first()
 
 
+def resolve_provider_type_default_level(type_prestataire=None):
+    """Return the indicative level configured on the provider type."""
+    tp = lookup_type_prestataire(type_prestataire)
+    if tp and tp.niveau_soins is not None:
+        return str(tp.niveau_soins)
+    return ''
+
+
 def resolve_price_dimensions(type_prestataire=None, niveau_soins=None):
-    """Map DB storage (type_prestataire) to canonical 2D export fields."""
+    """Map DB storage to canonical 2D export fields.
+
+    `TypePrestataire.niveau_soins` is only an indicative type classification.
+    It must not be promoted to a price `level_reference`: a real provider can
+    share a type while carrying a different explicit level.
+    """
     provider_type = str(type_prestataire or '').strip()
     care_level = str(niveau_soins or '').strip()
-    if not care_level and provider_type:
-        tp = lookup_type_prestataire(provider_type)
-        if tp and tp.niveau_soins is not None:
-            care_level = str(tp.niveau_soins)
     level_code = f'NIV{care_level}' if care_level.isdigit() else ''
+    provider_type_default_level = resolve_provider_type_default_level(
+        provider_type
+    )
+    provider_type_default_level_code = (
+        f'NIV{provider_type_default_level}'
+        if provider_type_default_level.isdigit()
+        else ''
+    )
     return {
         'level_reference': care_level,
         'provider_type': provider_type,
         'provider_type_code': provider_type,
-        'level': provider_type or care_level,
+        'provider_type_default_level_reference': provider_type_default_level,
+        'provider_type_default_level_code': provider_type_default_level_code,
+        'level': (
+            f'Niveau {care_level}' if care_level.isdigit() else care_level
+        ),
         'level_code': level_code,
         'type_prestataire': provider_type,
     }

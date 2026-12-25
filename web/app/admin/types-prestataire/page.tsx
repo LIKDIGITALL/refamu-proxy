@@ -24,10 +24,10 @@ import { useAdminAuth } from '../context';
 
 const NIVEAU_LABELS: Record<number, string> = {
   0: 'Point de vente',
-  1: 'Niveau 1',
-  2: 'Niveau 2',
-  3: 'Niveau 3',
-  4: 'Niveau 4',
+  1: 'Niveau type 1',
+  2: 'Niveau type 2',
+  3: 'Niveau type 3',
+  4: 'Niveau type 4',
 };
 
 const NIVEAU_COLORS: Record<number, string> = {
@@ -41,7 +41,7 @@ const NIVEAU_COLORS: Record<number, string> = {
 function NiveauBadge({ level }: { level: number }) {
   return (
     <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium ${NIVEAU_COLORS[level] || NIVEAU_COLORS[1]}`}>
-      {NIVEAU_LABELS[level] ?? `Niveau ${level}`}
+      {NIVEAU_LABELS[level] ?? `Niveau type ${level}`}
     </span>
   );
 }
@@ -205,10 +205,10 @@ export default function TypesPrestataireAdminPage() {
               />
             </div>
             <div className="w-full sm:w-48">
-              <label htmlFor="new-type-niveau" className="block text-xs font-medium text-gray-600 mb-1">Niveau de soins</label>
+              <label htmlFor="new-type-niveau" className="block text-xs font-medium text-gray-600 mb-1">Niveau indicatif du type</label>
               <select
                 id="new-type-niveau"
-                title="Niveau de soins"
+                title="Niveau indicatif du type"
                 value={newNiveau}
                 onChange={(e) => setNewNiveau(Number(e.target.value))}
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -245,7 +245,7 @@ export default function TypesPrestataireAdminPage() {
               <div className="px-5 py-3 border-b border-gray-200 bg-gray-50 flex items-center gap-2">
                 <Building2 className="w-4 h-4 text-gray-500" />
                 <h2 className="font-semibold text-gray-900 text-sm">
-                  {NIVEAU_LABELS[niveau] ?? `Niveau ${niveau}`}
+                  {NIVEAU_LABELS[niveau] ?? `Niveau type ${niveau}`}
                 </h2>
                 <NiveauBadge level={niveau} />
                 <span className="text-xs text-gray-500 ml-auto">{groupedByNiveau[niveau].length} type{groupedByNiveau[niveau].length > 1 ? 's' : ''}</span>
@@ -255,7 +255,7 @@ export default function TypesPrestataireAdminPage() {
                   <tr className="border-b border-gray-200">
                     <th className="text-left px-5 py-2.5 font-medium text-gray-600 w-12">ID</th>
                     <th className="text-left px-5 py-2.5 font-medium text-gray-600">Nom</th>
-                    <th className="text-center px-5 py-2.5 font-medium text-gray-600 w-40">Niveau de soins</th>
+                    <th className="text-center px-5 py-2.5 font-medium text-gray-600 w-40">Niveau indicatif</th>
                     <th className="text-right px-5 py-2.5 font-medium text-gray-600 w-28">Actions</th>
                   </tr>
                 </thead>
@@ -275,7 +275,7 @@ export default function TypesPrestataireAdminPage() {
                       </td>
                       <td className="px-5 py-2.5 text-center">
                         {editId === t.id ? (
-                          <select title="Niveau de soins" value={editNiveau}
+                          <select title="Niveau indicatif du type" value={editNiveau}
                             onChange={(e) => setEditNiveau(Number(e.target.value))}
                             className="border border-gray-300 rounded px-2 py-1 text-sm focus:outline-none focus:ring-1 focus:ring-blue-500"
                           >

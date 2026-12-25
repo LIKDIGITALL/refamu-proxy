@@ -8,6 +8,11 @@ export interface ColumnDef {
   type?: 'text' | 'number' | 'boolean' | 'date' | 'currency' | 'percent';
 }
 
+export interface GroupFieldDef {
+  key: string;
+  label: string;
+}
+
 export interface FormFieldDef {
   key: string;
   label: string;
@@ -44,6 +49,8 @@ export interface ModelConfig {
   canDelete?: boolean;
   /** Hide the ID column in the list table (default: false) */
   hideId?: boolean;
+  /** Optional table grouping fields */
+  groupFields?: GroupFieldDef[];
 }
 
 export const MODEL_REGISTRY: Record<string, ModelConfig> = {
@@ -111,7 +118,7 @@ export const MODEL_REGISTRY: Record<string, ModelConfig> = {
     columns: [
       { key: 'entity_type', label: 'Type entité' },
       { key: 'entity_code', label: 'Code entité' },
-      { key: 'level_reference', label: 'Type prestataire' },
+      { key: 'provider_type', label: 'Type prestataire' },
       { key: 'base_price', label: 'Base remb.', type: 'number' },
       { key: 'rate', label: 'Taux remb.' },
       { key: 'publish_status', label: 'Publication' },
@@ -119,7 +126,7 @@ export const MODEL_REGISTRY: Record<string, ModelConfig> = {
     formFields: [
       { key: 'entity_type', label: 'Type entité', type: 'select', required: true, options: ['acte', 'medicament'] },
       { key: 'entity_code', label: 'Code entité', type: 'text', required: true },
-      { key: 'level_reference', label: 'Type prestataire', type: 'searchable-select', optionsEndpoint: '/api/v2/db/types-prestataire' },
+      { key: 'provider_type', label: 'Type prestataire', type: 'searchable-select', optionsEndpoint: '/api/v2/db/types-prestataire' },
       { key: 'base_price', label: 'Base remboursement', type: 'number' },
       { key: 'rate', label: 'Taux remboursement', type: 'text' },
       { key: 'inam_share', label: 'Part CNSS', type: 'number' },
@@ -135,16 +142,43 @@ export const MODEL_REGISTRY: Record<string, ModelConfig> = {
     labelPlural: 'Séjours Hospitaliers',
     group: 'cnss',
     columns: [
-      { key: 'level_reference', label: 'Type prestataire' },
-      { key: 'room_type', label: 'Salle' },
+      { key: 'provider_type', label: 'Type prestataire' },
+      { key: 'provider_type_default_level_reference', label: 'Niv. indicatif type' },
+      { key: 'level_reference', label: 'Réf. niveau tarifaire' },
+      { key: 'room_name', label: 'Salle' },
+      { key: 'type_commodite', label: 'Commodité' },
+      { key: 'room_min', label: 'Lits min', type: 'number' },
+      { key: 'room_max', label: 'Lits max', type: 'number' },
       { key: 'duration_name', label: 'Durée' },
       { key: 'base_price', label: 'Base remb.', type: 'number' },
       { key: 'rate', label: 'Taux', type: 'number' },
       { key: 'publish_status', label: 'Publication' },
     ],
+    groupFields: [
+      { key: 'provider_type', label: 'Type prestataire' },
+      { key: 'provider_type_default_level_reference', label: 'Niveau indicatif du type' },
+      { key: 'level_reference', label: 'Réf. niveau tarifaire' },
+      { key: 'room_name', label: 'Salle' },
+      { key: 'type_commodite', label: 'Commodité' },
+    ],
     formFields: [
-      { key: 'level_reference', label: 'Type prestataire', type: 'searchable-select', required: true, optionsEndpoint: '/api/v2/db/sejours/types-prestataire' },
-      { key: 'room_type', label: 'Salle hospitalisation', type: 'searchable-select', required: true, optionsEndpoint: '/api/v2/db/sejours/salles' },
+      { key: 'provider_type', label: 'Type prestataire', type: 'searchable-select', required: true, optionsEndpoint: '/api/v2/db/sejours/types-prestataire' },
+      { key: 'room_name', label: 'Salle hospitalisation', type: 'searchable-select', required: true, optionsEndpoint: '/api/v2/db/sejours/salles' },
+      {
+        key: 'type_commodite',
+        label: 'Type de chambre',
+        type: 'select',
+        options: [
+          { value: 'ac', label: 'Climatisée' },
+          { value: 'fan', label: 'Ventilée' },
+          { value: 'common', label: 'Commune' },
+          { value: 'observation', label: 'Observation' },
+          { value: 'reanimation', label: 'Réanimation' },
+          { value: 'rea', label: 'Réanimation polyvalente' },
+        ],
+      },
+      { key: 'room_min', label: 'Lits min', type: 'number' },
+      { key: 'room_max', label: 'Lits max', type: 'number' },
       { key: 'duration_name', label: 'Libellé durée séjour', type: 'searchable-select', optionsEndpoint: '/api/v2/db/sejours/durees' },
       { key: 'duration_min', label: 'Jour début', type: 'number' },
       { key: 'duration_max', label: 'Jour fin', type: 'number' },
@@ -164,7 +198,7 @@ export const MODEL_REGISTRY: Record<string, ModelConfig> = {
       { key: 'name', label: 'Raison sociale' },
       { key: 'type', label: 'Type' },
       { key: 'sector', label: 'Secteur' },
-      { key: 'level', label: 'Niveau' },
+      { key: 'level', label: 'Niveau prestataire' },
       { key: 'medical_region', label: 'Région' },
       { key: 'medical_district', label: 'District' },
       { key: 'active', label: 'Actif' },
@@ -178,7 +212,7 @@ export const MODEL_REGISTRY: Record<string, ModelConfig> = {
       { key: 'sector', label: 'Secteur d\'exercice', type: 'searchable-select', optionsEndpoint: '/api/v2/db/prestataires/secteurs' },
       {
         key: 'level',
-        label: 'Niveau de prestation',
+        label: 'Niveau prestataire explicite',
         type: 'searchable-select',
         options: [
           { value: '0', label: 'Point de vente' },
@@ -319,7 +353,19 @@ export const MODEL_REGISTRY: Record<string, ModelConfig> = {
       { key: 'acte_id', label: 'ID acte', type: 'number', required: true },
       { key: 'type_prestataire', label: 'Type prestataire', type: 'text' },
       { key: 'salle_hospitalisation', label: 'Salle hospitalisation', type: 'text' },
-      { key: 'type_commodite', label: 'Type commodité', type: 'text' },
+      {
+        key: 'type_commodite',
+        label: 'Type de chambre',
+        type: 'select',
+        options: [
+          { value: 'ac', label: 'Climatisée' },
+          { value: 'fan', label: 'Ventilée' },
+          { value: 'common', label: 'Commune' },
+          { value: 'observation', label: 'Observation' },
+          { value: 'reanimation', label: 'Réanimation' },
+          { value: 'rea', label: 'Réanimation polyvalente' },
+        ],
+      },
       { key: 'bed_min', label: 'Lits min', type: 'number' },
       { key: 'bed_max', label: 'Lits max', type: 'number' },
       { key: 'duree_sejour', label: 'Durée séjour', type: 'text' },
